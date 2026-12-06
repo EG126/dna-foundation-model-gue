@@ -1,4 +1,4 @@
-# 阶段 4 遇到的错误与处理记录
+# 复现过程中遇到的问题与处理记录
 
 最终状态：**无未解决错误**。`embeddings/` 下 114 个文件全部生成，`src/verify_embeddings.py` 全量自检通过。
 
@@ -11,7 +11,7 @@
 - 现象：`huggingface.co` 与 `download.pytorch.org` 直连超时；清华/阿里 PyPI 镜像的 torch 轮子（约 210 MB）单线程不足 200 KB/s。
 - 处理：本机开代理后固定 `http_proxy/https_proxy=http://127.0.0.1:7897`，torch 走
   `--index-url https://download.pytorch.org/whl/cpu`（`torch==2.7.1+cpu`），transformers 走 PyPI。
-- 影响：无。仅安装阶段耗时。
+- 影响：无。仅安装过程耗时。
 
 ## 2. `hf_transfer` / `hf_xet` 走代理会挂死
 

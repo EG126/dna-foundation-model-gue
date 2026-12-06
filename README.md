@@ -21,7 +21,8 @@ DNA 基础模型（DNABERT-2、Nucleotide Transformer、HyenaDNA 等）在预训
 
 - **三模型对比**：HyenaDNA-tiny（0.44 M）、DNABERT-2-117M、NT-v2-500M，统一走"末层隐状态 → mean/max/[CLS] 池化 → 标准化 → 逻辑回归"。
 - **两种任务**：启动子二分类（promoter，300 bp）与剪接位点三分类（splice_site，400 bp，0=受体 / 1=供体 / 2=非剪接）。
-- **严格基线**：k-mer（k=3~6）+ TF-IDF + 逻辑回归，指标口径与探针完全一致；附数据泄漏检查、去重消融、二值化消融。
+- **严格基线**：k-mer（k=3~6）+ TF-IDF + 逻辑回归，指标口径与探针完全一致；附数据泄漏检查、去重消融、
+  二值化消融，以及跨集重复序列对指标的影响量化（`src/leakage_ablation.py`）。
 - **统计检验**：5 种子配对 t 检验 + test 集 2000 次配对 bootstrap + McNemar 精确检验，p 值全部由运行产生。
 - **可解释性**：DNABERT-2 探针的逐位饱和突变扫描（ISM），输出 L×4 Δscore 矩阵与热图。
 - **交互演示**：`app.py` 提供三个标签页（序列分类 / 突变扫描 / 关于），启动时不训练、不联网（权重已在本地时）。
@@ -75,12 +76,19 @@ python src/ism_scan.py --task splice_site --split test --index 3934 --topk 10
 
 ```bash
 python data/prepare_data.py            # parquet → 统一 csv，并做泄漏检查
+python data/make_sample.py             # 重新生成 data/sample/ 并自检（AUC / 阳性率是否偏离）
+python src/leakage_ablation.py         # 量化 train/test 重复序列对指标的影响
 python src/verify_embeddings.py        # 校验 114 个 .npy 的形状/NaN/标签对齐
 python src/build_app_artifacts.py      # 固化 k-mer 基线模型（app.py 依赖，已随仓库提供）
 ```
 
 > 数据需先放到 `data/raw/<task>/{train,dev,test}.parquet`（来源见下文），再运行 `data/prepare_data.py`
-> 生成 `data/processed/<task>/{train,dev,test}.csv`。`data/sample/` 已附带可直接使用的小样本。
+> 生成 `data/processed/<task>/{train,dev,test}.csv`。
+>
+> `data/sample/` 是随仓库提交的**分层随机抽样**子集（固定 `seed=42`，可由 `python data/make_sample.py` 重新生成），
+> 用途是开箱自检：在它上面跑 k-mer 基线应得到 promoter AUC ≈ 0.96、splice macro-F1 ≈ 0.51，
+> 与完整 test 集（0.9449 / 0.5036）同量级。`make_sample.py --verify-only` 会自动核对这两个量并在偏离时非零退出
+> —— 防止示例数据再次因为抽样偏差而与主结果脱节。
 
 ---
 
@@ -99,6 +107,11 @@ python src/build_app_artifacts.py      # 固化 k-mer 基线模型（app.py 依�
 | | **NT-500M + mean（dev 选中）** | **0.7579** | **0.5500** | **0.3440** | **+0.0338** |
 | | k-mer 基线（k=6） | 0.7242 | 0.5036 | 0.3005 | — |
 
+**怎么读这些数字**：增益在统计上稳定，在实用上有限。500M 参数的 NT-500M 只比 4096 维的 k-mer 逻辑回归高
+0.87 个千分点 AUC（promoter）、3.4 个千分点（splice），而 splice 的 macro-F1 仅 0.55、MCC 0.34 ——
+这部分任务本身就没被解好。准确的说法是：**冻结表征确实比词频基线好，但"好"是边际而一致的排序改善，
+不是量级上的胜利。** 本项目的结论应读作"不微调能用多好"，而不是"冻结表征赢了"。
+
 显著性（最佳冻结配置 vs k-mer k=6，同一 test 集配对检验）：
 
 | 任务 | ΔAUC | 95% CI（bootstrap） | 配对 t 检验（5 种子） | McNemar p |
@@ -107,6 +120,15 @@ python src/build_app_artifacts.py      # 固化 k-mer 基线模型（app.py 依�
 | 剪接位点识别 | +0.0338 | [+0.0199, +0.0473] | p = 2.4e-7（t=70.5, df=4） | 0.045 |
 
 - bootstrap 2000 次重采样中 ΔAUC ≤ 0 一次都没有出现，故报告加一校正后的下限 p = 1.0e-3。
+- **两个 p 值差 27 倍，因为它们问的不是同一件事**：bootstrap 检验 ΔAUC 的排序优势（AUC 只看相对次序），
+  McNemar 检验固定阈值下的判定差异（对阈值敏感、功效低），所以后者更大。并列展示时不应读成"同一结论的两种强度"。
+- **5 种子配对 t 检验只衡量训练子集敏感性**：5 个种子共用同一个 test 集，跨种子方差里不含评估集抽样方差，
+  dz ≈ 20 / 32 属伪重复，p 值**不可外推**为"换一批新样本仍会重现"。可信区间请以 bootstrap CI 为准
+  （promoter [+0.0046, +0.0123]、splice [+0.0199, +0.0473]）。
+- **跨集重复序列的影响已单独量化**：官方划分里 splice_site 有 4.34% 的 test 序列原样出现在 train
+  （promoter 0.32%）。剔除这些行后重算，k-mer 的 AUC 掉 0.0066、NT-500M 掉 0.0041，
+  **ΔAUC 由 +0.0338 变为 +0.0363**——重复序列对基线的加成更大，因此不影响"冻结表征略优"的结论。
+  见 `results/leakage_ablation.csv` 与「已知限制」第 1 条。
 - **池化的影响大于模型规模**：三个模型的 max 池化与 [CLS] 池化普遍比 mean 低 0.01–0.42 AUC（见完整表）。
 - 完整 18 行结果：`results/main_comparison.csv`；检验细节：`results/significance.json`。
 
@@ -168,15 +190,17 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 ├── README.md
 ├── data/
 │   ├── prepare_data.py           # parquet/csv → 统一 csv + 泄漏检查
+│   ├── make_sample.py            # 生成 data/sample/ 的分层随机抽样 + 自检（AUC/阳性率）
 │   ├── README.md                 # 示例数据说明
-│   ├── sample/                   # 随仓库提供的小样本（promoter 200 / splice 300 条 + 5 条示例序列）
+│   ├── sample/                   # 随仓库提供的自检子集（promoter 200 / splice 300 条 + 5 条示例序列）
 │   ├── raw/                      # 原始 parquet（.gitignore 排除，需自行下载）
 │   └── processed/                # 统一格式 csv（由 prepare_data.py 生成）
 ├── src/
-│   ├── baseline_kmer.py          # A 组：k-mer + TF-IDF + 逻辑回归
-│   ├── extract_embeddings.py     # B 组：三模型冻结表征提取（分块 + 断点续跑）
-│   ├── probe_eval.py             # B 组：线性探针 + 显著性检验 + 对比图
-│   ├── ism_scan.py               # C 组：饱和突变扫描 + 热图
+│   ├── baseline_kmer.py          # k-mer + TF-IDF + 逻辑回归基线
+│   ├── extract_embeddings.py     # 三模型冻结表征提取（分块 + 断点续跑）
+│   ├── probe_eval.py             # 线性探针 + 显著性检验 + 对比图
+│   ├── ism_scan.py               # 饱和突变扫描 + 热图
+│   ├── leakage_ablation.py       # 跨集重复序列对指标的影响量化
 │   ├── build_app_artifacts.py    # 固化 k-mer 基线，供 app.py 加载
 │   ├── fetch_models.py           # 分块下载 HF 权重（断点续传）
 │   ├── download_models.py        # 权重下载的早期版本
@@ -190,10 +214,11 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 │   ├── significance.json         # bootstrap / t 检验 / McNemar
 │   ├── kmer_reports/             # 每个 (task,k) 的分类报告与 Top-20 k-mer
 │   ├── ablation/                 # 去重与二值化消融
+│   ├── leakage_ablation.csv      # 剔除 train/test 重复后的指标对比
 │   ├── ism_top_sites*.csv        # ISM 关键位点
 │   ├── ism_delta_matrix*.npz     # ISM Δscore 矩阵
 │   ├── embedding_meta.csv        # 参数量 / 维度 / 耗时 / 吞吐
-│   ├── 阶段4_报告.md
+│   ├── 表征提取报告.md            # 提表征的产出清单与耗时记录
 │   └── ERRORS.md                 # 复现时踩过的坑
 ├── figures/
 │   ├── compare.png
@@ -210,12 +235,19 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 
 ## 已知限制
 
-1. **CPU 推理慢**：提取 104,815 条序列耗时 HyenaDNA 约 2.7 分钟、DNABERT-2 约 62.6 分钟、NT-500M 约 4 小时 24 分；演示界面的单条 ISM（400 bp）约 40–60 秒。
-2. **不支持微调**：所有预训练参数冻结，只训练线性读出。因此结论仅适用于"冻结表征 + 线性探针"，不能说明微调后的上限。
-3. **单次划分**：主表基于官方 train/dev/test；稳健性只做了 5 个种子的 90% 训练子集重复，未做交叉验证。
-4. **剪接任务偏难**：三分类 macro-F1 仅 0.55，负类占 56%；AUC 与二分类任务不可直接比较。
-5. **ISM 的固有噪声**：DNABERT-2 使用 BPE 动态分词，单碱基替换可能改变相邻 token 边界，邻近位置存在连带效应；概率接近 1 时 Δ 会被压缩（可改用 `--score-space logit`）。
-6. **数据规模有限**：只覆盖人类两个子集，跨物种泛化未验证。
+1. **官方划分内存在跨集重复序列**：`splice_reconstructed` 的 test 中有 **198 条（4.34%）与原样出现在 train 的序列完全相同**，
+   promoter 有 19 条（0.32%）。剔除这些行后在干净子集上重算（`src/leakage_ablation.py` → `results/leakage_ablation.csv`）：
+   k-mer k=6 的 AUC 掉 0.0066、NT-500M 掉 0.0041，**ΔAUC 由 +0.0338 变为 +0.0363**，主结论不受影响；
+   promoter 侧变动 < 0.0005。注意这是**部分校正**——探针仍在含重复序列的 train 上训练，近邻序列的传导未处理。
+   本仓库不修改官方划分，以保证数字可与公开基准直接对照。
+2. **CPU 推理慢**：提取 104,815 条序列耗时 HyenaDNA 约 2.7 分钟、DNABERT-2 约 62.6 分钟、NT-500M 约 4 小时 24 分；演示界面的单条 ISM（400 bp）约 40–60 秒。
+3. **不支持微调**：所有预训练参数冻结，只训练线性读出。因此结论仅适用于"冻结表征 + 线性探针"，不能说明微调后的上限。
+4. **单次划分 + 伪重复**：主表基于官方 train/dev/test 单次划分；稳健性只做了 5 个种子的 90% 训练子集重复，
+   **这 5 次共用同一个 test 集，方差只反映训练子集的敏感性，不含评估集抽样方差**，未做交叉验证。
+   因此跨种子 t 检验的 p 值不可外推，区间结论以 bootstrap CI 为准。
+5. **剪接任务偏难**：三分类 macro-F1 仅 0.55，负类占 56%；AUC 与二分类任务不可直接比较。
+6. **ISM 的固有噪声**：DNABERT-2 使用 BPE 动态分词，单碱基替换可能改变相邻 token 边界，邻近位置存在连带效应；概率接近 1 时 Δ 会被压缩（可改用 `--score-space logit`）。
+7. **数据规模有限**：只覆盖人类两个子集，跨物种泛化未验证。
 
 ---
 

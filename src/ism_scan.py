@@ -1,16 +1,16 @@
 """
-C 组实验：计算机饱和突变扫描（In Silico Mutagenesis, ISM）
+饱和突变扫描（In Silico Mutagenesis, ISM）
 =================================================================
 
 用途
 ----
-把阶段 5 训练好的**线性探针**当作"打分器"，对一条真实序列做逐位点饱和突变：
+把训练好的**线性探针**当作"打分器"，对一条真实序列做逐位点饱和突变：
 每个位置依次替换成另外 3 种碱基 → 重新提 DNABERT-2 的冻结 embedding → 过探针得概率 →
 Δscore = 突变后分数 − 原始分数。得到 L×4 的 Δscore 矩阵，用热图看模型到底盯着哪些碱基。
 
 做法要点
 --------
-1. **模型冻结**：与阶段 4 的 `extract_embeddings.py` 完全同一条前向路径（末层隐状态 + 池化），
+1. **模型冻结**：与 `extract_embeddings.py` 完全同一条前向路径（末层隐状态 + 池化），
    保证 ISM 用的表征与训练探针时的表征同分布——否则 Δscore 量纲会对不上。
 2. **分数口径**：默认 `pred` —— 取"原序列被预测为哪一类，就用那一类的概率"。
    这样 donor 序列打的就是 P(donor)，启动子序列打的就是 P(promoter)，Δ 的方向可解释：
@@ -523,7 +523,7 @@ def main() -> int:
 
     plot_heatmap(res, top, meta, fig_path)
 
-    # 矩阵与运行参数留档（复现/答辩用，不进主表）
+    # 矩阵与运行参数留档（复现用，不进主表）
     # 若给了自定义 --out-csv，npz 跟着放进同一目录，避免覆盖 results/ 下的主矩阵
     npz_path = (csv_path.parent / f"ism_delta_matrix{tag}.npz") if args.out_csv \
         else RES_DIR / f"ism_delta_matrix{tag}.npz"

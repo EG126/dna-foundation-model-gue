@@ -1,22 +1,22 @@
 """
-B 组实验：冻结表征线性探针 vs k-mer 基线（阶段 5）
+冻结表征线性探针 vs k-mer 基线
 =====================================================
 
 用途
 ----
 对「三模型 × 三池化 × 两任务」共 18 种配置训练线性探针（logistic regression），
-在 test 上算 AUC / F1 / MCC / 准确率；连同 A 组 k-mer 基线汇总为
+在 test 上算 AUC / F1 / MCC / 准确率；连同 k-mer 基线汇总为
 `results/main_comparison.csv`，并对「最佳冻结配置 vs 最佳 k-mer 基线」做显著性检验
 （5 种子重复 + 配对 t 检验、test 集配对 bootstrap），最后画 `figures/compare.png`。
 
 关键设计（避免"看起来赢了"的假对比）
 --------------------------------------
-1. **指标口径与 A 组完全一致**（见 src/baseline_kmer.py）：
+1. **指标口径与 k-mer 基线完全一致**（见 src/baseline_kmer.py）：
    - promoter（二分类，正类=1=启动子）：正类 AUC + 正类 F1；
    - splice_site（三分类 0=受体 / 1=供体 / 2=非剪接）：OvR 逐类 AUC 的宏平均 + macro-F1；
    - MCC 用 sklearn 的 matthews_corrcoef（多分类为其推广），ACC 只作参考。
-2. **超参不优待冻结表征**：C=1.0 与 A 组基线相同，不做网格搜索；唯一的预处理是
-   StandardScaler（各维标准化，拟合于 train），因为嵌入各维量纲差异极大（见阶段 4 报告）。
+2. **超参不优待冻结表征**：C=1.0 与 k-mer 基线相同，不做网格搜索；唯一的预处理是
+   StandardScaler（各维标准化，拟合于 train），因为嵌入各维量纲差异极大（见 results/表征提取报告.md）。
 3. **选优只看 dev**：每个任务的"最佳冻结配置"按 dev AUC 选，再报 test；
    同时记录"若按 test 选会选谁"，用于检查选择偏差是否影响结论。
 4. **求解器**：newton-cholesky（精确牛顿法）。实测与 lbfgs（多分类 multinomial）在
@@ -89,7 +89,7 @@ MODEL_CN = {"hyena": "HyenaDNA-tiny", "dnabert2": "DNABERT-2", "nt500m": "NT-500
 POOL_CN = {"mean": "均值池化", "max": "最大池化", "cls": "[CLS]"}
 TASK_CN = {"promoter": "启动子识别", "splice_site": "剪接位点识别"}
 
-# 与 A 组基线对齐的指标口径
+# 与 k-mer 基线对齐的指标口径
 TASK_META = {
     "promoter": {"n_classes": 2, "positive_label": 1},
     "splice_site": {"n_classes": 3, "positive_label": None},
@@ -166,7 +166,7 @@ def load_emb(model: str, pool: str, task: str, split: str):
 
 
 # --------------------------------------------------------------------------- #
-# k-mer 基线：复用 A 组的做法，用于同一子集上的配对重训
+# k-mer 基线：复用 baseline_kmer.py 的做法，用于同一子集上的配对重训
 # --------------------------------------------------------------------------- #
 def kmer_pipeline(seq_tr, y_tr, seq_te, k: int):
     vec = CountVectorizer(analyzer="char", ngram_range=(k, k), dtype=np.int32, min_df=2)
@@ -184,7 +184,7 @@ def kmer_pipeline(seq_tr, y_tr, seq_te, k: int):
 
 
 # --------------------------------------------------------------------------- #
-# 从 A 组留下的 k-mer 报告里解析 dev 指标（CSV 只存了 test）
+# 从 k-mer 报告里解析 dev 指标（CSV 只存了 test）
 # --------------------------------------------------------------------------- #
 def load_kmer_dev() -> pd.DataFrame:
     rows = []
@@ -352,10 +352,10 @@ def main() -> int:
         m = compute_metrics(y_te, proba, classes, task)
         ref = baseline[(baseline.task == task) & (baseline.k == 6)].iloc[0]
         print(f"[kmer ] {task:12s} k=6 重算 auc={m['auc']:.4f}（CSV 记录 {ref['auc']:.4f}）", flush=True)
-        assert abs(m["auc"] - ref["auc"]) < 2e-3, "k-mer 重算与 A 组 CSV 不一致，检查随机性"
+        assert abs(m["auc"] - ref["auc"]) < 2e-3, "k-mer 重算与 results/baseline_metrics.csv 不一致，检查随机性"
         proba_store[f"{task}|kmer|6"] = {"proba": proba, "y": y_te, "classes": classes}
 
-        # 基线行：直接引用 A 组 CSV（k=3..6），dev 指标从报告解析
+        # 基线行：直接引用 baseline_metrics.csv（k=3..6），dev 指标从报告解析
         for _, r in baseline[baseline.task == task].iterrows():
             dv = kmer_dev[(kmer_dev.task == task) & (kmer_dev.k == r["k"])]
             rows.append({

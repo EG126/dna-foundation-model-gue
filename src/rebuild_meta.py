@@ -32,7 +32,7 @@ SPEC = {
 }
 
 # 中途打断、没有留下完整计时的 split：用同模型同任务实测吞吐反推
-# （数值取自运行时打印的 条/s，见 notes/进度.md 第 4 阶段记录）
+# （数值取自运行时打印的 条/s，见 notes/实验日志.md 的表征提取记录）
 FALLBACK_RATE = {
     ("hyena", "promoter", "train"): 750.0,
     ("hyena", "promoter", "dev"): 420.0,

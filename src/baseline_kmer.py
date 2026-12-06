@@ -1,11 +1,11 @@
 """
-A 组实验：k-mer 词频 + TF-IDF + LogisticRegression 简单基线
+k-mer 词频 + TF-IDF + LogisticRegression 简单基线
 =================================================================
 
 用途
 ----
 在 GUE 的 promoter（二分类）与 splice_site（三分类）任务上，建立"简单方法能做到多好"
-的下界参照，用于第 4 阶段回答"冻结表征比 k-mer 好多少"。
+的下界参照，用于回答"冻结表征比 k-mer 好多少"。
 
 流程（每个 task × k）
 ---------------------
@@ -339,7 +339,7 @@ def run_one(data_dir: Path, out_report_dir: Path, task: str, k: int, args) -> di
 # --------------------------------------------------------------------------- #
 def parse_args(argv=None):
     p = argparse.ArgumentParser(
-        description="A 组实验：k-mer + TF-IDF + 逻辑回归基线（GUE promoter / splice_site）"
+        description="k-mer + TF-IDF + 逻辑回归基线（GUE promoter / splice_site）"
     )
     p.add_argument("--data-dir", type=Path, default=ROOT / "data" / "processed",
                    help="处理后数据目录，内含 <task>/{train,dev,test}.csv")
@@ -370,7 +370,7 @@ def parse_args(argv=None):
 def main(argv=None) -> int:
     args = parse_args(argv)
     print("=" * 78)
-    print("A 组实验：k-mer 简单基线")
+    print("k-mer 基线：词频 + TF-IDF + 逻辑回归")
     print(f"任务={args.tasks}  k={args.ks}  模型={MODEL_NAME}  seed={args.seed}")
     print(f"数据目录={args.data_dir}")
     print("=" * 78)

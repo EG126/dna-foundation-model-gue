@@ -8,6 +8,7 @@
 data/
 ├── README.md                  # 本文件
 ├── prepare_data.py            # parquet/csv → 统一 csv，并输出体检与泄漏报告
+├── make_sample.py             # 由 processed/ 分层随机抽取示例数据，并自检
 ├── sample/                    # 随仓库提交的示例数据（见下）
 │   ├── promoter_sample.csv
 │   ├── splice_site_sample.csv
@@ -24,7 +25,14 @@ data/
 | `sample/splice_site_sample.csv` | 300 | 400 bp | 受体 100 / 供体 100 / 非剪接 100 | 119 KB |
 | `sample/examples.json` | 5 条 | 300 / 400 bp | 启动子正负例、donor、acceptor、非剪接各 1 条 | 2.8 KB |
 
-- `*_sample.csv` 为两列 `sequence,label`，是**官方 test 划分的前若干条按类别截取**（`random_state=42` 打乱），仅用于跑通流程与界面演示，不能用于训练或汇报指标。
+- `*_sample.csv` 为两列 `sequence,label`，由 `make_sample.py` 从**官方 test 划分按类别分层随机抽取**
+  （`seed=42`，每类 100 条），仅用于跑通流程、界面演示与自检，不用于训练或汇报指标。
+- **这是一份可自检的自检子集**：在它上面跑随仓库提交的 k-mer 探针，应得到 promoter AUC ≈ 0.96（完整 test 0.9449）、
+  splice macro-F1 ≈ 0.51（完整 test 0.5036），且预测阳性率与真值阳性率都接近 0.5。
+  `python data/make_sample.py --verify-only` 会自动核对这三个量，偏离则非零退出。
+  > 早期版本的示例数据是"取 test.csv 前若干行"的产物，恰好落在文件头部一段偏难的样本上，
+  > 导致同一探针在示例数据上只有 AUC 0.65、阳性率 82.5%，与主结果严重脱节。现改为分层随机抽样并加装自检，
+  > 这个偏差不会再被静默带入。
 - `examples.json` 是从官方 test 集挑出的 5 条真实序列，供 `app.py` 的"示例序列"按钮直接填入；其中
   promoter 阳性样本为 test 第 501 行（218–223 位为 `TATAAA`），供体样本为 test 第 3934 行（200–205 位为 `GTAAGT`）。
 - 完整数据规模：promoter 59,195 条（47,356 / 5,919 / 5,920），splice_site 45,620 条（36,496 / 4,562 / 4,562）。
@@ -49,14 +57,23 @@ python data/prepare_data.py
 ```
 
 `prepare_data.py` 会清洗空序列与非 ACGT 字符、统计长度/类别分布、检查 train 与 dev/test 的序列重叠，
-并把体检结果写到 `data/processed/_report.json`。实测泄漏率：promoter train∩test = 19 条（0.32%），
-另有 15 条序列跨 split 标签冲突——这些都记录在报告中。
+并把体检结果写到 `data/processed/_report.json`。**它只报告重叠、不删除**——因为改动官方划分会让主表数字
+无法与公开基准直接对照。实测重叠（按完整序列字符串比对）：
+
+| 任务 | train ∩ test | 占 test 独立序列 | train ∩ dev | 跨 split 标签冲突 |
+|---|---|---|---|---|
+| promoter | 19 条 | 0.32% | 39 条（0.66%） | 15 条 |
+| splice_site | 195 条 | 4.29% | 188 条（4.14%） | 1 条 |
+
+splice_site 的这个比例不小，因此在 `src/leakage_ablation.py` 里做了专门量化：保持探针不变、只剔除
+test 中"原样出现在 train"的行后重算，结果见 `results/leakage_ablation.csv`——k-mer 的 AUC 掉 0.0066、
+NT-500M 掉 0.0041，ΔAUC 由 +0.0338 变为 +0.0363，主结论未受影响。README 的「已知限制」里也列了这一条。
 
 ## 4. 许可
 
 - 示例数据是 GUE 官方 test 划分的子集，**沿用原始数据提供方的条款**（镜像声明为 `other`，
   并注明"use of the data follows the terms of the original data providers"），**不适用**本仓库的 MIT 许可。
-- 仅可用于课程学习与非商业研究；再分发前请自行确认上游条款，并引用 DNABERT-2。
+- 仅可用于非商业研究；再分发前请自行确认上游条款，并引用 DNABERT-2。
 - 原始序列涉及人类基因组区域，不含任何可识别个人身份的信息；数据中仅有 ACGT 字符串与数值标签。
 
 ## 5. 字段

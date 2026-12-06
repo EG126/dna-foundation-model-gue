@@ -1,10 +1,10 @@
 """
-B 组实验：三种 DNA 基础模型的冻结表征提取
+三种 DNA 基础模型的冻结表征提取
 =================================================================
 
 用途
 ----
-为第 4 阶段（B 组）的线性探针准备特征：把每条 DNA 序列送进**预训练且冻结**的
+为线性探针准备特征：把每条 DNA 序列送进**预训练且冻结**的
 DNA 基础模型，取最后一层隐状态，做三种池化，存成 .npy 供 probe_eval.py 读取。
 
 模型（加载方式均已对照 HuggingFace 模型卡核实，见 notes/模型选择.md）
@@ -28,7 +28,7 @@ DNA 基础模型，取最后一层隐状态，做三种池化，存成 .npy 供 
   embeddings/labels_{task}_{split}.npy                     同上，去重版本（三种池化共用）
   results/embedding_meta.csv                               参数量 / 维度 / 耗时 / 吞吐
 
-  文件名比手册多了一段 {task}：两个任务共用 train/dev/test 三个 split 名，
+  文件名多带了一段 {task}：两个任务共用 train/dev/test 三个 split 名，
   不带 task 会互相覆盖（promoter 与 splice_site 的 test 都是 test.npy）。
 
 关键实现细节
