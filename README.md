@@ -5,6 +5,9 @@
 ![python](https://img.shields.io/badge/python-3.13-blue)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![device](https://img.shields.io/badge/device-CPU-lightgrey)
+![repo](https://img.shields.io/badge/GitHub-EG126%2Fdna--foundation--model--gue-181717)
+
+仓库地址：<https://github.com/EG126/dna-foundation-model-gue>
 
 ---
 
@@ -31,8 +34,8 @@ DNA 基础模型（DNABERT-2、Nucleotide Transformer、HyenaDNA 等）在预训
 - 内存建议 ≥ 16 GB（NT-500M 为 4.93 亿参数，是三者中最重的；实验机器为 16 GB / 12 逻辑核）
 
 ```bash
-git clone <your-repo-url>
-cd <repo-name>
+git clone https://github.com/EG126/dna-foundation-model-gue.git
+cd dna-foundation-model-gue
 
 # CPU 版 torch 走 PyTorch 官方源（requirements.txt 内已配置 extra-index-url）
 pip install -r requirements.txt
