@@ -443,6 +443,7 @@ ABOUT_MD = """
 - 论文（DNABERT-2，ICLR 2024）：https://arxiv.org/abs/2306.15006
 - 代码与 GUE 基准：https://github.com/MAGICS-LAB/DNABERT_2
 - 数据集（ModelScope 镜像）：https://www.modelscope.cn/datasets/User040218/GUE
+- 本仓库（源码 / 文档 / 结果表）：https://github.com/EG126/dna-foundation-model-gue
 - 课程论文：`论文.pdf`（占位，待补）
 
 ### 已知限制
