@@ -73,7 +73,7 @@ python app.py            # 打开 http://127.0.0.1:7860
 
 ---
 
-## 四条一键运行命令
+## 一键运行命令
 
 ```bash
 # 1) 基线：k-mer(k=3..6) + TF-IDF + 逻辑回归，两个任务全跑（约 1 分钟）
@@ -91,6 +91,9 @@ python src/ism_scan.py --task splice_site --split test --index 3934 --topk 10
 
 # 5) 集成：探针 + k-mer 概率平均（dev 选权重，约 20 秒）
 python src/ensemble_eval.py
+
+# 6) 层深消融：13 个位置 × 2 任务（提取约 70 分钟 + 训练 26 个探针约 3 分钟）
+python src/layer_sweep.py --extract && python src/layer_sweep.py
 ```
 
 辅助命令：
@@ -173,12 +176,38 @@ python src/build_app_artifacts.py      # 固化 k-mer 基线模型（app.py 依�
   而"把两者平均"换来 +0.0306 —— **两个表征的互补性，与模型选择本身几乎同等重要**。
 - 边界：集成需要两份前向/特征，演示界面并未实现（只用 DNABERT-2），此处仅作离线分析。
 
+**层深消融：取哪一层比换哪个模型更重要**（`src/layer_sweep.py`）
+
+主表只用了末层，这是个没被检验过的默认假设。这里用 forward hook 取出全部 12 层（+ 输入嵌入层），
+池化方式、正则强度、训练集与主表**逐位相同**，唯一变量是"读第几层"：
+
+| 任务 | 输入嵌入（L0） | 末层（L12，主表口径） | 最佳层 | 最佳层 AUC | 增益 |
+|---|---|---|---|---|---|
+| 启动子识别 | 0.9186 | 0.9537 | **L6** | **0.9681** | +0.0144 |
+| 剪接位点识别 | 0.6536 | 0.7282 | **L5** | **0.8190** | **+0.0908** |
+
+剪接任务上 macro-F1 从 0.5010 → **0.6340**、MCC 0.2874 → **0.4663**。
+
+- **自检**：L12 必须复现主表锚点，实测差 4.6e-08（promoter）/ 1.3e-07（splice），
+  说明层提取与还原（unpad → 按 mask 重排）这条链路没有引入偏差。
+- **dev 选层与 test 最优层一致**（promoter 都是 L6，splice 都是 L5），所以这不是在 test 上挑层挑出来的。
+- **量级对比很说明问题**：剪接上"换模型"（k-mer → NT-500M）值 +0.0338 AUC，
+  "改读第 5 层"值 **+0.0908**——是前者的 2.7 倍。也就是说，冻结表征怎么用（层、池化）
+  **比用哪个模型影响大一个量级**，这与主表"池化差异 0.01–0.42 AUC"的结论同向。
+- 另两个诚实的细节：启动子任务从 L0 的 0.9186 到最佳 0.9681 只涨 0.05，**12 层 Transformer 对这个任务贡献有限**；
+  剪接任务则从 0.6536 涨到 0.8190，信号主要在中层被构造出来，随后在 L6 之后开始回落。
+- 最佳层（L5）的 0.8190 也高于前述集成最好的 0.7885——**"选层"这一步的收益，比"把两个模型平均"更大**。
+- 边界：只做了 DNABERT-2（换模型需各重提 13 层表征，NT-500M 单次全量就是 4 小时 24 分）。
+  因此"中层优于末层"目前只在这一个模型、这两个任务上成立，**不外推为所有 DNA 基础模型的通则**；
+  不过它与 NLP 探针文献里"中间层更可用"的常见观察方向一致。
+
 **图表**
 
 | 图 | 说明 |
 |---|---|
 | [figures/compare.png](figures/compare.png) | 三模型 × 三池化 vs k-mer 基线（test AUC，误差棒 = 5 种子标准差） |
 | [figures/ensemble_curve.png](figures/ensemble_curve.png) | 集成权重扫描：AUC 随 w 变化（实线 dev / 虚线 test） |
+| [figures/layer_sweep.png](figures/layer_sweep.png) | 层深消融：读第几层对 AUC 的影响（实线 dev / 虚线 test，红圈为最佳层） |
 | [figures/ism_heatmap.png](figures/ism_heatmap.png) | 供体位点序列（400 bp）饱和突变热图 + 180–220 放大面板 |
 | [figures/ism_heatmap_promoter.png](figures/ism_heatmap_promoter.png) | 启动子序列（含 TATAAA）的 ISM 对照 |
 | [figures/ism_heatmap_donor2_control.png](figures/ism_heatmap_donor2_control.png) | 另一条供体序列的稳健性对照 |
@@ -251,6 +280,7 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 │   ├── extract_embeddings.py     # 三模型冻结表征提取（分块 + 断点续跑）
 │   ├── probe_eval.py             # 线性探针 + 显著性检验 + 对比图
 │   ├── ensemble_eval.py          # 探针 + k-mer 概率平均集成（dev 选权重）
+│   ├── layer_sweep.py            # 层深消融：13 个位置 × 2 任务的探针（含锚点自检）
 │   ├── ism_scan.py               # 饱和突变扫描 + 热图
 │   ├── leakage_ablation.py       # 跨集重复序列对指标的影响量化
 │   ├── build_app_artifacts.py    # 固化 k-mer 基线，供 app.py 加载
@@ -264,6 +294,7 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 │   ├── baseline_metrics.csv      # k-mer k=3..6
 │   ├── significance.json         # bootstrap / t 检验 / McNemar
 │   ├── ensemble_metrics.csv      # 集成：dev 选权重 + test 指标
+│   ├── layer_sweep.csv           # 层深消融：13 个位置 × 2 任务
 │   ├── kmer_reports/             # 每个 (task,k) 的分类报告与 Top-20 k-mer
 │   ├── ablation/                 # 去重与二值化消融
 │   ├── leakage_ablation.csv      # 剔除 train/test 重复后的指标对比
@@ -275,6 +306,7 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 ├── figures/
 │   ├── compare.png
 │   ├── ensemble_curve.png        # 集成权重扫描曲线
+│   ├── layer_sweep.png           # 层深消融曲线
 │   ├── ism_heatmap*.png
 │   └── eda/                      # 01–04 探索性分析图
 ├── notebooks/01_eda.ipynb
