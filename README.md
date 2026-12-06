@@ -94,6 +94,9 @@ python src/ensemble_eval.py
 
 # 6) 层深消融：13 个位置 × 2 任务（提取约 70 分钟 + 训练 26 个探针约 3 分钟）
 python src/layer_sweep.py --extract && python src/layer_sweep.py
+
+# 7) 上下文长度消融：50/100/200/300(400) bp × 2 任务（提取约 95 分钟 + 评估 1 分钟）
+python src/length_sweep.py --extract && python src/length_sweep.py
 ```
 
 辅助命令：
@@ -201,6 +204,35 @@ python src/build_app_artifacts.py      # 固化 k-mer 基线模型（app.py 依�
   因此"中层优于末层"目前只在这一个模型、这两个任务上成立，**不外推为所有 DNA 基础模型的通则**；
   不过它与 NLP 探针文献里"中间层更可用"的常见观察方向一致。
 
+**上下文长度消融：长上下文对"弥散信号"有用，对"定位信号"反而稀释**（`src/length_sweep.py`）
+
+长上下文是 DNA 基础模型最大的卖点，但主表只用了固定 300 / 400 bp，这一点从未被检验。
+做法：把每条序列从中心裁到不同窗口，**各窗口共用同一批 12,000 条训练行号**，
+探针与 k-mer 基线都在同一子集、同一窗口上重训，唯一变量就是窗口长度。
+
+| 任务 | 读出 | 50 bp | 100 bp | 200 bp | 300 / 400 bp（全长） | 变化 |
+|---|---|---|---|---|---|---|
+| 启动子识别 | DNABERT-2 探针 | 0.7790 | 0.8622 | 0.9328 | **0.9443** | **+0.1653** |
+| | k-mer 基线 | 0.8006 | 0.8647 | 0.9246 | 0.9387 | +0.1381 |
+| 剪接位点识别 | DNABERT-2 探针 | 0.7595 | **0.7650** | 0.7303 | 0.7021 | **−0.0574** |
+| | k-mer 基线 | 0.7127 | 0.7037 | 0.6955 | 0.6959 | −0.0168 |
+
+- **启动子单调上升**：50 → 300 bp 涨 0.165 AUC。这与 ISM 的结论咬合——启动子的强位点不落在 TATA 盒上，
+  判别靠的是弥散的 GC / GC 盒组成，信息本来就摊在几百 bp 里，窗口越长看到得越多。
+- **剪接反而下降**：峰值在 100 bp（0.7650），到 400 bp 掉到 0.7021。原因不是"长上下文没用"，
+  而是**均值池化把中心局部信号稀释了**：剪接位点在窗口正中，50 bp 时几乎所有 token 都在描述这个位点，
+  400 bp 时它只占约 1/8 的权重。k-mer 同向、但幅度更小地下降（0.713 → 0.696），
+  说明这是"窗口变长 → 背景占比升高"的共性效应，不是探针独有的缺陷。
+- 所以只能写成：**在"均值池化 + 线性探针"这套读出下，长上下文对定位型信号没有收益**。
+  要真正吃到长上下文红利，需要能保留局部性的读出（attention 池化、可学习加权，或直接微调）。
+  这是个否定结论，但它是本项目里唯一直接检验"长上下文"的实验——不检验就只能默认它成立。
+- 另一条正面信号：探针相对 k-mer 的优势随窗口变短而变大（剪接 100 bp：+0.0613；400 bp：+0.0062），
+  与「表征互补性」的方向一致：窗口短、信息局部时，预训练表征更占优。
+- **口径警告**：本节训练集固定为 12,000 条（主表用全量），因此绝对值**不可与主表直接比较**——
+  启动子全长 0.9443（主表 0.9537）、剪接全长 0.7021（主表 0.7282），差额来自训练样本量而非管道差异。
+  锚点已核对：本节 promoter w300 的 test 表征与主表 `dnabert2_mean_promoter_test.npy` **逐位相等（差 0.0）**，
+  splice w400 差 2.4e-07（float32 舍入），证明两条提取路径完全同源。
+
 **图表**
 
 | 图 | 说明 |
@@ -208,6 +240,7 @@ python src/build_app_artifacts.py      # 固化 k-mer 基线模型（app.py 依�
 | [figures/compare.png](figures/compare.png) | 三模型 × 三池化 vs k-mer 基线（test AUC，误差棒 = 5 种子标准差） |
 | [figures/ensemble_curve.png](figures/ensemble_curve.png) | 集成权重扫描：AUC 随 w 变化（实线 dev / 虚线 test） |
 | [figures/layer_sweep.png](figures/layer_sweep.png) | 层深消融：读第几层对 AUC 的影响（实线 dev / 虚线 test，红圈为最佳层） |
+| [figures/length_sweep.png](figures/length_sweep.png) | 上下文长度消融：窗口 50→全长，探针 vs k-mer（双 x 轴：bp 与 BPE token 中位） |
 | [figures/ism_heatmap.png](figures/ism_heatmap.png) | 供体位点序列（400 bp）饱和突变热图 + 180–220 放大面板 |
 | [figures/ism_heatmap_promoter.png](figures/ism_heatmap_promoter.png) | 启动子序列（含 TATAAA）的 ISM 对照 |
 | [figures/ism_heatmap_donor2_control.png](figures/ism_heatmap_donor2_control.png) | 另一条供体序列的稳健性对照 |
@@ -281,6 +314,7 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 │   ├── probe_eval.py             # 线性探针 + 显著性检验 + 对比图
 │   ├── ensemble_eval.py          # 探针 + k-mer 概率平均集成（dev 选权重）
 │   ├── layer_sweep.py            # 层深消融：13 个位置 × 2 任务的探针（含锚点自检）
+│   ├── length_sweep.py           # 上下文长度消融：多窗口 × 探针 / k-mer 对照
 │   ├── ism_scan.py               # 饱和突变扫描 + 热图
 │   ├── leakage_ablation.py       # 跨集重复序列对指标的影响量化
 │   ├── build_app_artifacts.py    # 固化 k-mer 基线，供 app.py 加载
@@ -295,6 +329,7 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 │   ├── significance.json         # bootstrap / t 检验 / McNemar
 │   ├── ensemble_metrics.csv      # 集成：dev 选权重 + test 指标
 │   ├── layer_sweep.csv           # 层深消融：13 个位置 × 2 任务
+│   ├── length_sweep.csv          # 上下文长度消融：窗口长度 × 探针 / k-mer
 │   ├── kmer_reports/             # 每个 (task,k) 的分类报告与 Top-20 k-mer
 │   ├── ablation/                 # 去重与二值化消融
 │   ├── leakage_ablation.csv      # 剔除 train/test 重复后的指标对比
@@ -307,6 +342,7 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 │   ├── compare.png
 │   ├── ensemble_curve.png        # 集成权重扫描曲线
 │   ├── layer_sweep.png           # 层深消融曲线
+│   ├── length_sweep.png          # 上下文长度消融曲线（双 x 轴：bp 与 BPE token 中位）
 │   ├── ism_heatmap*.png
 │   └── eda/                      # 01–04 探索性分析图
 ├── notebooks/01_eda.ipynb
