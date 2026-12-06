@@ -1,0 +1,25 @@
+任务：promoter  |  k=5  |  模型：kmer_tfidf+logreg
+样本：train=47356 dev=5919 test=5920
+超参：C=1.0  max_iter=2000  min_df=2  class_weight=balanced  seed=42
+词表大小：1024（仅用 train 拟合，dev/test 只 transform）
+
+test 指标：AUC=0.943319  F1=0.875585  MCC=0.748643  ACC=0.874324
+dev  指标：AUC=0.950680  F1=0.888626  MCC=0.777681  ACC=0.888833
+AUC 口径：正类(label=1) 概率 AUC
+F1 口径：正类 F1
+
+分类报告（test）：
+              precision    recall  f1-score   support
+
+        非启动子     0.8760    0.8701    0.8730      2940
+         启动子     0.8727    0.8785    0.8756      2980
+
+    accuracy                         0.8743      5920
+   macro avg     0.8743    0.8743    0.8743      5920
+weighted avg     0.8743    0.8743    0.8743      5920
+
+Top-20 高权重 k-mer：
+  【正类权重 Top-20（越靠前越像正类）】
+    TTTCC(+2.898), GGAAG(+2.613), CGGAA(+2.386), TTCCG(+2.227), CTTCC(+2.179), CCAAT(+2.081), GCTGC(+1.911), GGCGG(+1.867), CCGCC(+1.756), AATCA(+1.730), TTCCT(+1.727), GGTGG(+1.596), GAAGT(+1.581), TATTT(+1.529), CGCCC(+1.482), GGGCG(+1.480), GTGAC(+1.436), ATTTT(+1.420), GCGCA(+1.411), TCCGG(+1.400)
+  【负类权重 Top-20（越靠前越像负类）】
+    TATCG(-5.210), CGTAT(-5.132), ATACG(-4.801), CGATA(-4.797), CGAAT(-4.447), ACGAT(-4.151), TACGA(-4.011), TTCGA(-3.958), TCGTA(-3.934), TAACG(-3.884), CGTTA(-3.847), TCGAC(-3.758), ATCGT(-3.718), CGTAA(-3.647), ATCGG(-3.644), TCGAT(-3.626), TACGC(-3.475), CGGTA(-3.444), TAGCG(-3.378), TGCGA(-3.372)

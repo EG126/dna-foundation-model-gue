@@ -1,0 +1,28 @@
+任务：splice_site  |  k=4  |  模型：kmer_tfidf+logreg
+样本：train=36278 dev=4562 test=4562（已剔除与 test 重复的 218 条训练序列）
+超参：C=1.0  max_iter=2000  min_df=2  class_weight=balanced  seed=42
+词表大小：256（仅用 train 拟合，dev/test 只 transform）
+
+test 指标：AUC=0.674058  F1=0.450435  MCC=0.208153  ACC=0.500000
+dev  指标：AUC=0.659633  F1=0.439559  MCC=0.189935  ACC=0.490574
+AUC 口径：OvR 宏平均 AUC，逐类 [0.6568170320502555, 0.657185019687347, 0.7081704710831943]
+F1 口径：macro-F1
+
+分类报告（test）：
+              precision    recall  f1-score   support
+
+        受体位点     0.3093    0.4268    0.3587       956
+        供体位点     0.3221    0.3824    0.3497      1025
+       非剪接位点     0.7310    0.5738    0.6429      2581
+
+    accuracy                         0.5000      4562
+   macro avg     0.4541    0.4610    0.4504      4562
+weighted avg     0.5508    0.5000    0.5175      4562
+
+Top-20 高权重 k-mer：
+  【类别 0 正向权重 Top-20】
+    TCTT(+1.662), CAGA(+1.395), CCCC(+1.373), GAAG(+1.360), TGGA(+1.355), GGGG(+1.186), CTTC(+1.168), CCAG(+1.123), CCTG(+1.029), AGAA(+0.941), CCCT(+0.923), TGCT(+0.922), TTGT(+0.906), TTCT(+0.890), ACCT(+0.872), TGAT(+0.843), AGCA(+0.824), ATCG(+0.801), GGAC(+0.797), ATGA(+0.796)
+  【类别 1 正向权重 Top-20】
+    GGTA(+2.894), GTAA(+2.291), AGGT(+1.796), GAGT(+1.139), AAGA(+1.018), TAAG(+0.960), CGAG(+0.832), CTTT(+0.800), TGGA(+0.768), AACA(+0.765), AAGG(+0.755), TATT(+0.750), GCGG(+0.747), TGCT(+0.743), CCGG(+0.741), GATG(+0.692), TCTT(+0.686), GTGA(+0.677), GGGC(+0.676), CGAC(+0.674)
+  【类别 2 正向权重 Top-20】
+    GTAG(+1.722), AGGC(+1.662), GGGT(+1.438), GGGA(+1.429), GGTT(+1.418), TAGT(+1.226), TAGC(+1.213), TCCC(+1.179), CCCA(+1.059), CTAA(+1.049), TGTA(+1.013), GAGA(+0.972), GGTC(+0.944), GTTC(+0.942), CAAA(+0.898), AATC(+0.893), GGCA(+0.868), TTTA(+0.791), CGCG(+0.758), AGAC(+0.740)

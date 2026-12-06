@@ -1,0 +1,24 @@
+# 环境：Python 3.13（实测 3.13.14）/ Windows 11 / CPU only（无 CUDA）
+# 安装：pip install -r requirements.txt
+#
+# torch 走 PyTorch 官方 CPU 源，避免从 PyPI 拉取约 2.5 GB 的 CUDA 依赖。
+# 若你的 Python 版本没有对应轮子，请把版本号放宽到本机可用的版本。
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+torch==2.7.1+cpu
+transformers==4.49.0        # 三个模型都要 trust_remote_code
+tokenizers==0.21.1          # transformers 4.49 的配套版本（有 cp313 轮子）
+huggingface_hub==0.36.2     # transformers 4.49 与 gradio 5.49 的交集
+safetensors==0.8.0
+einops==0.8.2               # nucleotide-transformer 的远程代码依赖
+
+numpy==2.5.5
+pandas==2.3.3               # gradio 5.49 要求 pandas<3.0；pipeline 在此版本下结果一致
+scipy==1.18.1
+scikit-learn==1.9.1
+joblib==1.6.0
+pyarrow==26.0.1             # 读取原始 parquet
+
+matplotlib==3.11.2          # 对比图与 ISM 热图
+tqdm==4.70.1
+gradio==5.49.1              # app.py 演示界面

@@ -1,0 +1,9 @@
+task,k,model,auc,f1,mcc,acc
+promoter,3,kmer_tfidf+logreg,0.940262,0.870968,0.743480,0.871622
+promoter,4,kmer_tfidf+logreg,0.943977,0.877228,0.753383,0.876689
+promoter,5,kmer_tfidf+logreg,0.943282,0.875063,0.747628,0.873818
+promoter,6,kmer_tfidf+logreg,0.944790,0.879316,0.756744,0.878378
+splice_site,3,kmer_tfidf+logreg,0.645627,0.434686,0.186304,0.489259
+splice_site,4,kmer_tfidf+logreg,0.674058,0.450435,0.208153,0.500000
+splice_site,5,kmer_tfidf+logreg,0.704536,0.472433,0.250251,0.528277
+splice_site,6,kmer_tfidf+logreg,0.714344,0.489270,0.281724,0.553047

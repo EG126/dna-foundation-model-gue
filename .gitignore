@@ -1,0 +1,31 @@
+# ---- 模型权重（数 GB，请用 src/fetch_models.py 重新下载）----
+models/dnabert2/
+models/nt500m/
+models/hyena/
+models/*/
+!models/probes/
+
+# ---- 冻结表征矩阵（2.3 GB，请用 src/extract_embeddings.py 重新生成）----
+embeddings/
+
+# ---- 数据（原始与处理后；仅保留 data/sample/）----
+data/raw/
+data/processed/
+
+# ---- 运行时缓存与临时目录 ----
+.app_cache/
+.tmp_*/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+
+# ---- 本地环境与日志 ----
+.venv/
+venv/
+*.log
+server.log
+
+# ---- 课程内部材料（不属于公开仓库内容）----
+生物信息学课程项目_选题与实施手册.md
+.workbuddy/
