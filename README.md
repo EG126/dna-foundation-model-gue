@@ -2,7 +2,8 @@
 
 > 在 GUE（Genome Understanding Evaluation）基准上，用**冻结的 DNA 基础模型表征 + 线性探针**做基因组序列分类，并与 k-mer 词频基线对比；附带饱和突变扫描解释与 Gradio 演示界面。
 
-![python](https://img.shields.io/badge/python-3.13-blue)
+![python](https://img.shields.io/badge/python-3.11%20%7C%203.13-blue)
+![tests](https://github.com/EG126/dna-foundation-model-gue/actions/workflows/tests.yml/badge.svg)
 ![license](https://img.shields.io/badge/license-MIT-green)
 ![device](https://img.shields.io/badge/device-CPU-lightgrey)
 ![repo](https://img.shields.io/badge/GitHub-EG126%2Fdna--foundation--model--gue-181717)
@@ -25,25 +26,42 @@ DNA 基础模型（DNABERT-2、Nucleotide Transformer、HyenaDNA 等）在预训
   二值化消融，以及跨集重复序列对指标的影响量化（`src/leakage_ablation.py`）。
 - **统计检验**：5 种子配对 t 检验 + test 集 2000 次配对 bootstrap + McNemar 精确检验，p 值全部由运行产生。
 - **可解释性**：DNABERT-2 探针的逐位饱和突变扫描（ISM），输出 L×4 Δscore 矩阵与热图。
+- **集成对照**：探针 + k-mer 的概率平均，权重在 dev 上选；量化"表征互补性"与"模型选择"孰轻孰重。
+- **可自检**：30 个单元测试覆盖池化/指标/统计/输入校验中最容易静默出错的环节，GitHub Actions 在 3.11 与 3.13 上跑；
+  `scripts/quickstart.py` 让全新 clone 在 30 秒内产出可核对数字。
 - **交互演示**：`app.py` 提供三个标签页（序列分类 / 突变扫描 / 关于），启动时不训练、不联网（权重已在本地时）。
 
 ---
 
 ## 环境与安装
 
-- **Python 3.13**（实测 3.13.14，Windows 11，CPU only，无 CUDA）
+- **Python ≥ 3.11**（CI 在 3.11 与 3.13 上都跑过测试；实测环境为 3.13.14，Windows 11，CPU only，无 CUDA）
 - 内存建议 ≥ 16 GB（NT-500M 为 4.93 亿参数，是三者中最重的；实验机器为 16 GB / 12 逻辑核）
 
 ```bash
 git clone https://github.com/EG126/dna-foundation-model-gue.git
 cd dna-foundation-model-gue
 
-# CPU 版 torch 走 PyTorch 官方源（requirements.txt 内已配置 extra-index-url）
+# 日常使用：宽松约束，跟随本机 Python 版本
 pip install -r requirements.txt
+
+# 要逐位复现 results/ 下的数字：精确锁版本（实测环境）
+pip install -r requirements.lock.txt
 ```
 
-> **为什么固定 `torch==2.7.1+cpu`**：PyPI 上的 `torch` 会连带安装约 2.5 GB 的 CUDA 依赖，纯 CPU 环境下没必要。
-> 若你的平台没有 cp313 轮子，可把 `requirements.txt` 里的版本号放宽到与本地 Python 匹配的版本。
+> **两份依赖文件的分工**：`requirements.txt` 只写区间（如 `torch>=2.4,<3`），在任何 Python ≥ 3.11
+> 上都能装；`requirements.lock.txt` 是跑出全部结果的精确版本（`torch==2.7.1+cpu` 等），
+> 用于复现对齐。CPU 版 torch 已通过 `--extra-index-url` 指向 PyTorch 官方源，
+> 避免从 PyPI 拉取约 2.5 GB 的 CUDA 依赖。
+
+**不需要下载任何数据就能自检**（约 30 秒，只用随仓库提交的示例数据与探针）：
+
+```bash
+python scripts/quickstart.py
+```
+
+它会盘点资产、校验示例数据、用自带 k-mer 探针复算指标，并在本地已有 `embeddings/` 时
+顺带复算一次集成收益 —— 全新 clone 也能立刻看到数字，而不是只能读 README。
 
 演示界面启动：
 
@@ -70,6 +88,9 @@ python src/probe_eval.py
 
 # 4) 突变扫描：对测试集第 3934 条供体序列做逐位饱和突变（约 30–60 秒）
 python src/ism_scan.py --task splice_site --split test --index 3934 --topk 10
+
+# 5) 集成：探针 + k-mer 概率平均（dev 选权重，约 20 秒）
+python src/ensemble_eval.py
 ```
 
 辅助命令：
@@ -78,6 +99,8 @@ python src/ism_scan.py --task splice_site --split test --index 3934 --topk 10
 python data/prepare_data.py            # parquet → 统一 csv，并做泄漏检查
 python data/make_sample.py             # 重新生成 data/sample/ 并自检（AUC / 阳性率是否偏离）
 python src/leakage_ablation.py         # 量化 train/test 重复序列对指标的影响
+python scripts/quickstart.py           # 不下载数据的三分钟自检
+pytest tests/ -q                        # 30 个单元测试（约 25 秒）
 python src/verify_embeddings.py        # 校验 114 个 .npy 的形状/NaN/标签对齐
 python src/build_app_artifacts.py      # 固化 k-mer 基线模型（app.py 依赖，已随仓库提供）
 ```
@@ -132,11 +155,30 @@ python src/build_app_artifacts.py      # 固化 k-mer 基线模型（app.py 依�
 - **池化的影响大于模型规模**：三个模型的 max 池化与 [CLS] 池化普遍比 mean 低 0.01–0.42 AUC（见完整表）。
 - 完整 18 行结果：`results/main_comparison.csv`；检验细节：`results/significance.json`。
 
+**集成：把两个模型平均起来**（`src/ensemble_eval.py`）
+
+`pred_agreement_pct` 显示剪接任务上两个模型的预测只有 **51.4% 一致**——犯的错几乎不重叠，
+这是集成的强信号。把概率按 `w·探针 + (1−w)·k-mer` 平均，**w 只在 dev 上选，test 只用来报数**：
+
+| 任务 | 冻结模型 | w* | test AUC（k-mer / 单模型 / 集成） | 相对最佳单模型 |
+|---|---|---|---|---|
+| 启动子识别 | NT-500M | 0.55 | 0.9449 / 0.9536 / **0.9574** | +0.0038 |
+| 启动子识别 | DNABERT-2 | 0.60 | 0.9449 / 0.9537 / **0.9572** | +0.0035 |
+| 剪接位点识别 | NT-500M | 0.60 | 0.7242 / 0.7579 / **0.7885** | **+0.0306** |
+| 剪接位点识别 | DNABERT-2 | 0.60 | 0.7242 / 0.7282 / **0.7598** | +0.0316 |
+
+- dev 与 test 的增益**同向、同量级**（splice：dev 0.7482 → 0.7739，test 0.7579 → 0.7885），
+  说明这不是在 test 上挑权重挑出来的。
+- 值得注意的比例：剪接任务上"换模型"（k-mer → NT-500M）换来 +0.0338 AUC，
+  而"把两者平均"换来 +0.0306 —— **两个表征的互补性，与模型选择本身几乎同等重要**。
+- 边界：集成需要两份前向/特征，演示界面并未实现（只用 DNABERT-2），此处仅作离线分析。
+
 **图表**
 
 | 图 | 说明 |
 |---|---|
 | [figures/compare.png](figures/compare.png) | 三模型 × 三池化 vs k-mer 基线（test AUC，误差棒 = 5 种子标准差） |
+| [figures/ensemble_curve.png](figures/ensemble_curve.png) | 集成权重扫描：AUC 随 w 变化（实线 dev / 虚线 test） |
 | [figures/ism_heatmap.png](figures/ism_heatmap.png) | 供体位点序列（400 bp）饱和突变热图 + 180–220 放大面板 |
 | [figures/ism_heatmap_promoter.png](figures/ism_heatmap_promoter.png) | 启动子序列（含 TATAAA）的 ISM 对照 |
 | [figures/ism_heatmap_donor2_control.png](figures/ism_heatmap_donor2_control.png) | 另一条供体序列的稳健性对照 |
@@ -185,9 +227,18 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 ```
 .
 ├── app.py                        # Gradio 三标签页演示（分类 / 突变扫描 / 关于）
-├── requirements.txt
+├── requirements.txt              # 宽松区间，跟随本机 Python
+├── requirements.lock.txt         # 精确锁版本（复现论文数字用）
 ├── LICENSE                       # MIT
 ├── README.md
+├── .github/workflows/tests.yml   # CI：3.11 / 3.13 × pytest + 示例数据自检
+├── tests/                        # 30 个单元测试（池化 / 指标 / 统计 / 输入校验）
+│   ├── conftest.py
+│   ├── test_pool_all.py
+│   ├── test_metrics.py
+│   └── test_app_input.py
+├── scripts/
+│   └── quickstart.py             # 不下载数据的三分钟自检
 ├── data/
 │   ├── prepare_data.py           # parquet/csv → 统一 csv + 泄漏检查
 │   ├── make_sample.py            # 生成 data/sample/ 的分层随机抽样 + 自检（AUC/阳性率）
@@ -199,11 +250,11 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 │   ├── baseline_kmer.py          # k-mer + TF-IDF + 逻辑回归基线
 │   ├── extract_embeddings.py     # 三模型冻结表征提取（分块 + 断点续跑）
 │   ├── probe_eval.py             # 线性探针 + 显著性检验 + 对比图
+│   ├── ensemble_eval.py          # 探针 + k-mer 概率平均集成（dev 选权重）
 │   ├── ism_scan.py               # 饱和突变扫描 + 热图
 │   ├── leakage_ablation.py       # 跨集重复序列对指标的影响量化
 │   ├── build_app_artifacts.py    # 固化 k-mer 基线，供 app.py 加载
 │   ├── fetch_models.py           # 分块下载 HF 权重（断点续传）
-│   ├── download_models.py        # 权重下载的早期版本
 │   ├── rebuild_meta.py           # 重建 embedding_meta.csv 的计时字段
 │   └── verify_embeddings.py      # 114 个 .npy 的正确性自检
 ├── models/
@@ -212,6 +263,7 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 │   ├── main_comparison.csv       # 18 种配置 × dev/test 指标
 │   ├── baseline_metrics.csv      # k-mer k=3..6
 │   ├── significance.json         # bootstrap / t 检验 / McNemar
+│   ├── ensemble_metrics.csv      # 集成：dev 选权重 + test 指标
 │   ├── kmer_reports/             # 每个 (task,k) 的分类报告与 Top-20 k-mer
 │   ├── ablation/                 # 去重与二值化消融
 │   ├── leakage_ablation.csv      # 剔除 train/test 重复后的指标对比
@@ -222,6 +274,7 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 │   └── ERRORS.md                 # 复现时踩过的坑
 ├── figures/
 │   ├── compare.png
+│   ├── ensemble_curve.png        # 集成权重扫描曲线
 │   ├── ism_heatmap*.png
 │   └── eda/                      # 01–04 探索性分析图
 ├── notebooks/01_eda.ipynb
@@ -230,6 +283,29 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 
 > `models/dnabert2/`、`models/nt500m/`、`models/hyena/` 与 `embeddings/*.npy` 体积达数 GB，
 > 已被 `.gitignore` 排除；请用 `src/fetch_models.py` 与 `src/extract_embeddings.py` 重新生成。
+
+---
+
+## 测试与持续集成
+
+```bash
+pytest tests/ -q        # 30 passed，约 25 秒，纯 CPU，不需要任何模型权重
+```
+
+测试只覆盖"错了不会抛异常、只会让数字悄悄偏掉"的地方：
+
+| 测试文件 | 盯住的不变量 |
+|---|---|
+| `tests/test_pool_all.py` | 均值/最大池化必须忽略 pad（pad 位填 ±1e6 也不得进入结果）；分母是**有效长度**而非全长；`[CLS]` 取位置 0；全 pad 行不产生 NaN |
+| `tests/test_metrics.py` | 正类列按**类别值**定位而非硬编码列号；多分类 AUC 是 OvR 宏平均而非 micro；McNemar 在交换 A/B 后 p 值不变；bootstrap 的加一校正下限、方向与可复现性 |
+| `tests/test_app_input.py` | 输入校验必须**拒绝**而非静默修补：N/R/Y 等歧义码、<20 bp、>2000 bp 一律报错并指出问题 |
+
+覆盖有效性做过**变异检验**：分别把 `mean` 改成忽略 mask、`max` 去掉 pad 屏蔽、`cls` 改取末位，
+三次破坏都被对应测试捕获（3 failed），还原后恢复 30 passed。
+
+CI（`.github/workflows/tests.yml`）在 Python 3.11 / 3.13 上跑 `pytest`，并额外执行
+`python data/make_sample.py --verify-only`——这一条是结构性的：若有人重新生成示例数据时又引入
+抽样偏差，CI 会直接变红。
 
 ---
 
