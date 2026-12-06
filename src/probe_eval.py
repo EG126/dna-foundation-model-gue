@@ -335,7 +335,7 @@ def main() -> int:
                     "dev_mcc": m_dev["mcc"], "dev_acc": m_dev["acc"],
                     "auc": m_te["auc"], "f1": m_te["f1"], "mcc": m_te["mcc"], "acc": m_te["acc"],
                     "elapsed_sec": round(time.time() - t0, 2),
-                    "probe_path": str(probe_path.relative_to(ROOT)),
+                    "probe_path": probe_path.relative_to(ROOT).as_posix(),
                 })
                 print(f"[probe] {task:12s} {model:9s} {pool:5s} dim={X_tr.shape[1]:4d} "
                       f"dev_auc={m_dev['auc']:.4f} test_auc={m_te['auc']:.4f} "
