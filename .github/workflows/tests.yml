@@ -1,0 +1,39 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.11 用来验证"放宽版本也能跑"，3.13 是本地实测环境
+        python-version: ["3.11", "3.13"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      - name: 安装测试依赖（纯 CPU，不含模型权重）
+        run: |
+          python -m pip install --upgrade pip
+          # 只装测试真正需要的东西：不装 requirements.txt 里的全量 pin，
+          # 否则会为跑 30 个单元测试拉一个多 GB 的环境。
+          pip install numpy pandas scipy scikit-learn joblib pytest "gradio<6" "transformers>=4.40"
+          # torch 单独走 CPU 源，避免 Linux 上默认拉 CUDA 版（约 2 GB）
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+
+      - name: 运行单元测试
+        run: pytest tests/ -q
+
+      - name: 示例数据自检（结构性回归防护）
+        run: python data/make_sample.py --verify-only
