@@ -29,3 +29,9 @@ server.log
 # ---- 课程内部材料（不属于公开仓库内容）----
 生物信息学课程项目_选题与实施手册.md
 .workbuddy/
+
+# ---- 本地设计稿、截图与部署副本（不入库）----
+design/
+space/
+deploy_site/
+.wbapp_*.genie

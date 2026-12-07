@@ -4,8 +4,8 @@ DNA 基础模型冻结表征 · 交互式演示界面（Gradio）
 
 三个标签页
 ----------
-1. 序列分类：输入 DNA 序列 + 选择任务 → 同时给出 k-mer 基线与 DNABERT-2 线性探针的
-   各类别概率，并对比两者预测是否一致。
+1. 序列判读：输入 DNA 序列 + 选择任务 → 序列按碱基着色排版，下面并排给出 k-mer 基线与
+   DNABERT-2 线性探针的读数条，并标出两者判断是否一致。
 2. 突变扫描：输入序列 → 对每个位置做饱和突变（3 种替换）→ 画出 Δscore 热图与 Top 位点。
 3. 关于：项目背景、结果摘要、相关链接与已知限制。
 
@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import os
 import time
+from html import escape
 from pathlib import Path
 
 import gradio as gr
@@ -175,15 +176,230 @@ def kmer_proba(seq: str, task: str) -> np.ndarray:
     return pack["clf"].predict_proba(X)
 
 
+# --------------------------------------------------------------------------- #
+# 渲染层：把结果画成 HTML，而不是表格
+# --------------------------------------------------------------------------- #
+def esc(text) -> str:
+    return escape(str(text))
+
+
+def gc_of(seq: str) -> float:
+    if not seq:
+        return 0.0
+    return 100.0 * (seq.count("G") + seq.count("C")) / len(seq)
+
+
+def render_track(seq: str, highlight: tuple[int, int] | None = None,
+                 per_line: int = 120, group: int = 10, limit: int = 1200) -> str:
+    """带行号、按 10 bp 分组的碱基轨道；高亮沿用测序习惯画成一整条连续带。"""
+    shown = seq[:limit]
+    lines = []
+    for i in range(0, len(shown), per_line):
+        chunk = shown[i:i + per_line]
+        parts, opened = [], False
+        for j, ch in enumerate(chunk):
+            pos = i + j
+            inside = bool(highlight) and highlight[0] <= pos < highlight[1]
+            if inside and not opened:
+                parts.append('<span class="hlwrap">')
+                opened = True
+            elif opened and not inside:
+                parts.append('</span>')
+                opened = False
+            cls = "nt b-" + ch.lower() + (" g" if (j and j % group == 0) else "")
+            parts.append(f'<span class="{cls}">{ch}</span>')
+        if opened:
+            parts.append('</span>')
+        lines.append(f'<div class="tr"><span class="tp">{i}</span>{"".join(parts)}</div>')
+    if len(seq) > limit:
+        lines.append(f'<div class="tr more">仅显示前 {limit} bp，共 {len(seq)} bp</div>')
+    return '<div class="track">' + "".join(lines) + '</div>'
+
+
+def render_alert(title: str, detail: str) -> str:
+    return (f'<div class="bench"><section class="readout">'
+            f'<div class="rh"><span class="t">READOUT ／ <b>输入无效</b></span>'
+            f'<span class="s idle">○ REJECTED</span></div>'
+            f'<div class="alert">'
+            f'<p class="alert-t">{esc(title)}</p>'
+            f'<p class="alert-b">{esc(detail)}</p>'
+            f'<p class="alert-h">可用字符 A / C / G / T，长度 20–2000 bp；也可以直接点上面的 SAMPLES。</p>'
+            f'</div></section></div>')
+
+
+LABEL_EN = {
+    "非启动子": "NON-PROMOTER",
+    "启动子": "PROMOTER",
+    "受体位点": "ACCEPTOR",
+    "供体位点": "DONOR",
+    "非剪接位点": "NON-SPLICE",
+}
+
+
+def label_en(text: str) -> str:
+    head = str(text).split(" (")[0]
+    return LABEL_EN.get(head, head.upper())
+
+
+def render_classify(seq: str, task: str, p_kmer, p_dna,
+                    kmer_classes: list[int], dna_classes: list[int],
+                    elapsed: float) -> str:
+    meta = TASK_META[task]
+    labels = meta["labels"]
+    kp = kmer_classes[int(np.argmax(p_kmer))]
+    dp = dna_classes[int(np.argmax(p_dna))]
+    pk = float(p_kmer[kmer_classes.index(kp)])
+    pd = float(p_dna[dna_classes.index(dp)])
+    agree = kp == dp
+
+    ranked = sorted(((float(p_dna[dna_classes.index(c)]), c) for c in dna_classes),
+                    key=lambda t: -t[0])
+    second_p, second_c = ranked[1] if len(ranked) > 1 else (0.0, dp)
+
+    rows = []
+    for c in dna_classes:
+        dv = float(p_dna[dna_classes.index(c)])
+        if c in kmer_classes:
+            kv = float(p_kmer[kmer_classes.index(c)])
+            k_bar = f'<i class="pbar"><i style="width:{kv * 100:.2f}%"></i></i>'
+            k_num = f"<b>{kv:.4f}</b>" if c == kp else f"{kv:.4f}"
+        else:
+            k_bar = '<i class="pbar"></i>'
+            k_num = "—"
+        d_num = f"<b>{dv:.4f}</b>" if c == dp else f"{dv:.4f}"
+        rows.append(
+            f'<div class="mrow"><span class="name">{esc(labels[c])}</span>'
+            f'<span class="cell{" on" if c == kp else ""}">{k_bar}{k_num}</span>'
+            f'<span class="cell{" on" if c == dp else ""}">'
+            f'<i class="pbar"><i style="width:{dv * 100:.2f}%"></i></i>{d_num}</span></div>')
+
+    if agree:
+        flag = '<span class="chip ok">MATCH</span>'
+        base_line = f'基线同判 <b>{esc(labels[kp])} {pk:.4f}</b>，与探针同向。'
+    else:
+        flag = '<span class="chip">MISMATCH</span>'
+        base_line = f'基线判为 <b>{esc(labels[kp])} {pk:.4f}</b>，与探针不同向。'
+
+    note = ""
+    if len(seq) != meta["typical_len"]:
+        note = (f'<p class="note">训练序列长度为 {meta["typical_len"]} bp，当前 {len(seq)} bp，'
+                f'长度差异会影响判断。</p>')
+
+    return f"""<div class="bench"><section class="readout">
+  <div class="rh"><span class="t">READOUT ／ <b>{len(seq)} BP</b> ／ {meta["n_classes"]}-CLASS</span>
+    <span class="s">● COMPLETED {elapsed:.2f} s{" · 含首次载入权重" if elapsed > 5 else ""}</span></div>
+  <div class="rgrid">
+    <div>
+      <p class="rk">PREDICTION</p>
+      <p class="rbig">{esc(labels[dp].split(" (")[0])}<em>{label_en(labels[dp])} · ARGMAX</em></p>
+      <p class="small">次高 <b>{esc(labels[second_c].split(" (")[0])} {second_p:.4f}</b>，
+      margin {pd - second_p:.4f}。</p>
+    </div>
+    <div>
+      <p class="rk">PROBABILITY ／ DNABERT-2</p>
+      <p class="rnum">{pd:.4f}</p>
+      <div class="meter"><i style="width:{pd * 100:.2f}%"></i></div>
+      <div class="meterscale"><span>0.00</span><span>0.25</span><span>0.50</span>
+        <span>0.75</span><span>1.00</span></div>
+      <p class="small">softmax 输出，未做温度校准；刻度条填充 {pd * 100:.2f}%。</p>
+    </div>
+    <div>
+      <p class="rk">BASELINE ／ K-MER K=6</p>
+      {flag}
+      <p class="small">{base_line}</p>
+      <p class="small">两者概率定义不同（4096 维词频 / 768 维表征），只比较方向。</p>
+    </div>
+  </div>
+  <div class="matrix">
+    <div class="mh"><span>CLASS</span><span>K-MER K=6</span><span>DNABERT-2</span></div>
+    {"".join(rows)}
+  </div>
+  {note}
+</section>
+<section class="trackpanel">
+  <div class="ph"><span><b>03</b> ／ SEQUENCE 0–{len(seq)} NT</span><span>10 NT GROUPS</span></div>
+  {render_track(seq)}
+</section></div>"""
+
+
+def render_ism(seq: str, task: str, start: int, end: int, note: str,
+               region: str, n_mut: int, score_name: str, s_wt: float,
+               top: list, max_abs: float, peak=None) -> str:
+    def num(v: float, fmt: str = "+.4f") -> str:
+        return f"{v:{fmt}}".replace("-", "\u2212")
+
+    rows = "".join(
+        f'<div class="r"><span>{p}</span><span class="b-{wt.lower()}">{wt}</span>'
+        f'<span class="b-{b.lower()}">{b}</span><span class="d">{num(d)}</span></div>'
+        for p, wt, b, d in top[:6])
+
+    bars = ""
+    if peak is not None and len(peak):
+        vals = np.asarray(peak, dtype=float)
+        vmax = float(np.nanmax(vals)) if np.isfinite(vals).any() else 0.0
+        vmax = max(vmax, 1e-9)
+        for v in vals:
+            if not np.isfinite(v):
+                bars += '<i style="height:0"></i>'
+                continue
+            h = max(1.5, 100.0 * float(v) / vmax)
+            cls = ' class="top"' if v >= 0.85 * vmax else ""
+            bars += f'<i{cls} style="height:{h:.1f}%"></i>'
+
+    n = max(end - start, 1)
+    step = 10 if (end - 1 - start) >= 25 else 5
+    ticks = list(range(start, end, step))
+    if ticks[-1] != end - 1:
+        ticks.append(end - 1)
+    parts = []
+    for k, t in enumerate(ticks):
+        x = 100.0 * ((t - start) + 0.5) / n
+        cls = ' class="e"' if k == 0 else (' class="s"' if k == len(ticks) - 1 else "")
+        parts.append(f'<i{cls} style="left:{x:.2f}%">{t}</i>')
+    axline = "".join(parts)
+
+    head = (f"扫描区间 {start}–{end - 1}（{esc(region)}）{esc(note)}。"
+            f"DNABERT-2 用 BPE 对 3–6-mer 动态分词，单碱基替换会牵动相邻 token 边界，"
+            f"邻近位置出现连带噪声，单格 Δ 不作独立效应读。")
+
+    return f"""<div class="bench"><section class="scan">
+  <div class="ph"><span><b>04</b> ／ SATURATION SCAN</span>
+    <span>{n_mut} MUTANTS · {end - start} POSITIONS</span></div>
+  <div class="gridp">
+    <div><dt>WINDOW</dt><dd>{start}–{end - 1}</dd></div>
+    <div><dt>WILD TYPE</dt><dd>{s_wt:.4f}</dd></div>
+    <div><dt>MAX |Δ|</dt><dd>{max_abs:.4f}</dd></div>
+    <div><dt>STRONGEST</dt><dd>{top[0][0]} {top[0][1]}→{top[0][2]}</dd></div>
+  </div>
+  <div class="scanbody">
+    <div>
+      <p class="rk">PER-POSITION PEAK ／ MAX |Δ|</p>
+      <div class="bars">{bars}</div>
+      <div class="axline">{axline}</div>
+    </div>
+    <div>
+      <p class="rk">TOP SITES ／ |Δ| DESC</p>
+      <div class="tops">
+        <div class="th"><span>POS</span><span>WT</span><span>ALT</span><span class="d">ΔSCORE</span></div>
+        {rows}
+      </div>
+    </div>
+  </div>
+  <p class="note">{head}</p>
+</section>
+<section class="trackpanel">
+  <div class="ph"><span><b>05</b> ／ SEQUENCE 0–{len(seq)} NT</span>
+    <span>SHADED = {start}–{end - 1} · 10 NT GROUPS</span></div>
+  {render_track(seq, highlight=(start, end))}
+</section></div>"""
+
+
 def classify(seq_text: str, task: str):
-    """返回 (markdown 摘要, 对比表)。"""
+    """返回渲染好的 HTML 判读卡片。"""
     try:
         seq = clean_sequence(seq_text)
     except ValueError as exc:
-        return f"**输入有误：** {exc}", []
-
-    meta = TASK_META[task]
-    labels = meta["labels"]
+        return render_alert("输入有误", str(exc))
 
     t0 = time.time()
     p_kmer = kmer_proba(seq, task)[0]
@@ -193,38 +409,8 @@ def classify(seq_text: str, task: str):
     dna_classes = [int(c) for c in probe_pack["classes"]]
     el = time.time() - t0
 
-    kmer_pred = kmer_classes[int(np.argmax(p_kmer))]
-    dna_pred = dna_classes[int(np.argmax(p_dna))]
-
-    rows = []
-    for c in dna_classes:
-        ik = kmer_classes.index(c) if c in kmer_classes else None
-        rows.append([
-            labels[c],
-            f"{p_kmer[ik]:.4f}" if ik is not None else "—",
-            f"{p_dna[c]:.4f}",
-            f"{(p_dna[c] - p_kmer[ik]):+.4f}" if ik is not None else "—",
-        ])
-
-    tip = ""
-    if len(seq) != meta["typical_len"]:
-        tip = (f"\n> 提示：{meta['cn']}的训练序列长度为 {meta['typical_len']} bp，"
-               f"当前 {len(seq)} bp，长度差异可能影响判断。")
-
-    md = f"""### 预测结果（{meta['cn']}）
-
-| 项目 | 结果 |
-|---|---|
-| 序列长度 | {len(seq)} bp |
-| k-mer 基线（k=6 + TF-IDF + 逻辑回归） | **{labels[kmer_pred]}**（P={p_kmer[kmer_classes.index(kmer_pred)]:.4f}） |
-| DNABERT-2 线性探针（mean 池化） | **{labels[dna_pred]}**（P={p_dna[dna_classes.index(dna_pred)]:.4f}） |
-| 两者是否一致 | {"一致" if kmer_pred == dna_pred else "**不一致**"} |
-| 本机推理耗时 | {el:.2f} s（CPU） |
-
-> 说明：k-mer 基线是高维词频特征上的线性模型，DNABERT-2 探针是 768 维冻结表征上的线性模型；
-> 概率数值不可直接跨模型比较，只用于观察两者判断是否同向。{tip}
-"""
-    return md, rows
+    return render_classify(seq, task, p_kmer, p_dna,
+                           kmer_classes, dna_classes, el)
 
 
 def ism_scan(seq_text: str, task: str, start: int, end: int, progress=gr.Progress()):
@@ -232,13 +418,13 @@ def ism_scan(seq_text: str, task: str, start: int, end: int, progress=gr.Progres
     try:
         seq = clean_sequence(seq_text)
     except ValueError as exc:
-        return f"**输入有误：** {exc}", None, []
+        return render_alert("输入有误", str(exc)), None
 
     L = len(seq)
     start = max(0, int(start))
     end = L if not end or int(end) <= 0 or int(end) > L else int(end)
     if start >= end:
-        return f"**区间有误：** 起始 {start} ≥ 结束 {end}。", None, []
+        return render_alert("区间有误", f"起始 {start} ≥ 结束 {end}。"), None
     region = "全长" if (start == 0 and end == L) else "指定区间"
     if end - start > 500:
         end = start + 500
@@ -291,23 +477,10 @@ def ism_scan(seq_text: str, task: str, start: int, end: int, progress=gr.Progres
     fig_path = draw_heatmap(seq, delta, start, end, pred_wt, s_wt, p_wt, classes, task)
 
     name = TASK_META[task]["labels"][pred_wt]
-    md = f"""### 饱和突变扫描结果（{TASK_META[task]['cn']}）
-
-| 项目 | 结果 |
-|---|---|
-| 序列长度 | {L} bp |
-| 扫描区间 | {start}–{end - 1}（{end - start} 个位置，{region}{note}） |
-| 突变体数量 | {len(muts)} |
-| 原序列预测 | **{name}**，P = {s_wt:.4f} |
-| 最强扰动 | 位置 {top[0][0]}：{top[0][1]}→{top[0][2]}，Δ = {top[0][3]:+.4f} |
-| 全区间 max\\|Δ\\| | {np.nanmax(np.abs(delta)):.4f} |
-
-> 读图：**蓝** = 该位点换成别的碱基后目标类概率下降（该碱基支持原判断）；**红** = 上升；
-> 圆点 = 原始碱基（未突变，记 0）；绿框 = \\|Δ\\| 前 5。
-> DNABERT-2 使用 BPE 对 3~6-mer 动态分词，单碱基替换可能牵动相邻 token 边界，
-> 因此邻近位置会出现连带噪声，不能把每个格子当成独立效应。
-"""
-    return md, fig_path, top
+    html = render_ism(seq, task, start, end, note, region, len(muts),
+                      name, s_wt, top, float(np.nanmax(np.abs(delta))),
+                      np.nanmax(np.abs(delta[start:end]), axis=1))
+    return html, fig_path
 
 
 def draw_heatmap(seq, delta, start, end, pred_wt, s_wt, p_wt, classes, task) -> str:
@@ -315,8 +488,20 @@ def draw_heatmap(seq, delta, start, end, pred_wt, s_wt, p_wt, classes, task) -> 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans", "Arial Unicode MS"]
-    plt.rcParams["axes.unicode_minus"] = False
+    plt.rcParams.update({
+        "font.sans-serif": ["Microsoft YaHei", "SimHei", "DejaVu Sans"],
+        "axes.unicode_minus": False,
+        "font.size": 9,
+        "axes.edgecolor": "#C9CCC5",
+        "axes.labelcolor": "#5F6B73",
+        "xtick.color": "#5F6B73",
+        "ytick.color": "#3A4147",
+        "text.color": "#15181C",
+    })
+    from matplotlib.colors import LinearSegmentedColormap
+
+    cmap = LinearSegmentedColormap.from_list(
+        "workbench", ["#123F63", "#3D6E96", "#F4F5F2", "#C2857C", "#8E2F2F"])
 
     L = len(seq)
     mat = delta.T                       # (4, L)，行 = A/C/G/T
@@ -325,58 +510,60 @@ def draw_heatmap(seq, delta, start, end, pred_wt, s_wt, p_wt, classes, task) -> 
     show = mat[:, start:end]
 
     # 按跨度决定画布：短区间单格看得清，长区间加高
-    height = 4.6 if (end - start) <= 120 else 6.2
-    fig = plt.figure(figsize=(11.2, height), facecolor="white")
-    gs = fig.add_gridspec(2, 1, height_ratios=[2.7, 1.0], hspace=0.16)
+    height = 4.2 if (end - start) <= 120 else 5.4
+    fig = plt.figure(figsize=(10.4, height), facecolor="white")
+    gs = fig.add_gridspec(2, 1, height_ratios=[2.9, 1.0], hspace=0.14,
+                          left=0.055, right=0.9, top=0.9, bottom=0.12)
     ax, ax2 = fig.add_subplot(gs[0]), fig.add_subplot(gs[1], sharex=None)
 
-    im = ax.imshow(show, aspect="auto", cmap="RdBu_r", vmin=-vmax, vmax=vmax,
+    im = ax.imshow(show, aspect="auto", cmap=cmap, vmin=-vmax, vmax=vmax,
                    interpolation="nearest", origin="upper",
                    extent=(start - 0.5, end - 0.5, 3.5, -0.5))
     ax.set_yticks(range(4))
-    ax.set_yticklabels(list(BASES), fontsize=11)
+    ax.set_yticklabels(list(BASES), fontsize=10, fontfamily="monospace")
     ax.set_ylim(3.5, -0.5)
     ax.set_xlim(start - 0.5, end - 0.5)
-    ax.tick_params(labelbottom=False, length=2)
+    ax.tick_params(labelbottom=False, length=2, colors="#5F6B73")
 
     # 原始碱基格：白点表示"未突变"，不是"无影响"
     if end - start <= 120:
         for x in range(start, end):
-            ax.plot([x], [BASE_IDX[seq[x]]], marker="o", ms=2.0, mfc="#f5f5f5",
-                    mec="#444444", mew=0.6, zorder=4)
+            ax.plot([x], [BASE_IDX[seq[x]]], marker="o", ms=1.9, mfc="#FFFFFF",
+                    mec="#7C837C", mew=0.5, zorder=4)
 
-    # \\|Δ\\| 前 5 用绿框标出
+    # |Δ| 前 5 用方框标出
     flat = [(pos, b, delta[pos, BASE_IDX[b]]) for pos in range(start, end) for b in BASES
             if b != seq[pos] and np.isfinite(delta[pos, BASE_IDX[b]])]
     flat.sort(key=lambda t: -abs(t[2]))
     from matplotlib.patches import Rectangle
     for pos, b, _ in flat[:5]:
         ax.add_patch(Rectangle((pos - 0.5, BASE_IDX[b] - 0.5), 1, 1, fill=False,
-                               edgecolor="#0b6b3a", linewidth=1.3, zorder=5))
+                               edgecolor="#0E6B52", linewidth=1.1, zorder=5))
 
     xs = np.arange(start, end)
     peak = np.nanmax(np.abs(show), axis=0)
-    ax2.fill_between(xs, 0, peak, color="#4a6fa5", alpha=0.35, linewidth=0)
-    ax2.plot(xs, peak, color="#1f3f66", lw=0.8)
+    ax2.fill_between(xs, 0, peak, color="#0E6B52", alpha=0.16, linewidth=0)
+    ax2.plot(xs, peak, color="#0E6B52", lw=0.9)
     ax2.scatter([p for p, _, _ in flat[:5]], [peak[p - start] for p, _, _ in flat[:5]],
-                s=14, color="#0b6b3a", zorder=5, linewidths=0)
-    ax2.set_ylabel("max|Δscore|", fontsize=9)
+                s=13, color="#0E6B52", zorder=5, linewidths=0)
+    ax2.set_ylabel("max |Δ|", fontsize=8.5)
     ax2.set_ylim(0, max(peak.max() * 1.18, 1e-4))
-    ax2.set_xlabel("序列位置（0-based）", fontsize=9.5)
-    ax2.grid(axis="y", ls=":", lw=0.5, alpha=0.5)
-    for s in ("top", "right"):
-        ax2.spines[s].set_visible(False)
-        ax.spines[s].set_visible(False)
+    ax2.set_xlabel("序列位置（0-based）", fontsize=9)
+    ax2.grid(axis="y", ls=":", lw=0.5, alpha=0.55, color="#C9CCC5")
+    for sp in ("top", "right"):
+        ax2.spines[sp].set_visible(False)
+        ax.spines[sp].set_visible(False)
 
-    fig.colorbar(im, ax=[ax, ax2], pad=0.012, fraction=0.025,
-                 label="Δscore（突变后目标类概率 − 原序列）")
+    cbar = fig.colorbar(im, ax=[ax, ax2], pad=0.014, fraction=0.024)
+    cbar.set_label("Δscore", fontsize=8.5, color="#5F6B73")
+    cbar.outline.set_edgecolor("#C9CCC5")
+    cbar.ax.tick_params(labelsize=7.5, colors="#5F6B73", length=2)
+
     name = TASK_META[task]["labels"][pred_wt]
-    fig.suptitle(f"DNABERT-2 线性探针的饱和突变扫描 · {TASK_META[task]['cn']}",
-                 fontsize=12.5, y=0.985)
-    fig.text(0.5, 0.925,
-             f"原序列预测 = {name}（P={s_wt:.3f}）；扫描 {end - start} 位 × 3 种替换；"
-             f"颜色越蓝表示该碱基越支持原判断",
-             ha="center", va="top", fontsize=9, color="#444444")
+    fig.text(0.055, 0.955,
+             f"原序列判为 {name}（P={s_wt:.3f}） · 扫描 {end - start} 位 × 3 种替换 · "
+             f"蓝 = 该碱基支持原判断，红 = 削弱",
+             fontsize=8.5, color="#5F6B73", va="center")
 
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     out = CACHE_DIR / f"ism_{task}_{int(time.time())}.png"
@@ -397,20 +584,6 @@ def load_examples() -> list[dict]:
 
 
 EXAMPLES = load_examples()
-
-
-def example_choices() -> list[tuple[str, str]]:
-    return [(e["name"], e["name"]) for e in EXAMPLES]
-
-
-def fill_example(name: str):
-    for e in EXAMPLES:
-        if e["name"] == name:
-            task = e["task"]
-            tip = (f"> 已载入示例：**{e['name']}**，{len(e['sequence'])} bp，标签 = "
-                   f"{TASK_META[task]['labels'][e['label']]}。{e['note']}")
-            return e["sequence"], task, tip
-    return "", "promoter", ""
 
 
 # --------------------------------------------------------------------------- #
@@ -466,92 +639,692 @@ ABOUT_MD = """
 """
 
 CSS = """
-.gradio-container {max-width: 1180px !important;}
-footer {visibility: hidden;}
+:root, .dark {
+  --ink: #14181A;
+  --ink2: #39413C;
+  --mut: #6E766C;
+  --faint: #98A094;
+  --line: #D6D9D0;
+  --line2: #E8EAE2;
+  --panel: #FFFFFF;
+  --bg: #F4F4EE;
+  --green: #1B6B4A;
+  --amber: #A8620E;
+  --blue: #1F4E79;
+  --red: #8E2F2F;
+  --mono: "Cascadia Mono", "Cascadia Code", "JetBrains Mono", Consolas, "SFMono-Regular", monospace;
+  --ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { background: var(--bg) !important; overflow-x: hidden; }
+html body .gradio-container {
+  background-color: var(--bg) !important;
+  background-image:
+    linear-gradient(rgba(20, 24, 26, .035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(20, 24, 26, .035) 1px, transparent 1px);
+  background-size: 24px 24px;
+  color: var(--ink) !important;
+  font-family: var(--ui) !important;
+  font-size: 13px;
+  width: 100% !important;
+  max-width: 1280px !important;
+  margin: 0 auto !important;
+  padding: 0 36px 56px !important;
+  overflow: visible !important;
+  -webkit-font-smoothing: antialiased;
+}
+main.fillable, main { padding: 0 !important; max-width: 1280px !important; background: transparent !important; }
+footer, .built-with, .show-api, .api-logs { display: none !important; }
+
+/* ---------- 清掉 Gradio 默认卡片 ---------- */
+.block, .form {
+  background: transparent !important; border: 0 !important;
+  box-shadow: none !important; border-radius: 0 !important;
+}
+.html-container { padding: 0 !important; }
+.html-container .prose { padding: 0 !important; }
+
+/* ---------- 常驻状态条 ---------- */
+.sysbar { margin: 0 !important; overflow: visible !important; }
+.bench .topbar { position: sticky; top: 0; z-index: 60; background: var(--ink); color: #E8EAE2; }
+.bench .tb-in {
+  display: flex; align-items: center; gap: 20px; overflow: hidden;
+  height: 42px; margin: 0; padding: 0 22px;
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: .12em;
+}
+.bench .tb-in > * { flex: 0 0 auto; white-space: nowrap; }
+.bench .tb-in, .bench .tb-in * { color: #E8EAE2 !important; }
+.bench .tb-in em { color: #9AA396 !important; padding-right: 7px; }
+.bench .tb-in .brand { font-family: var(--ui); font-weight: 600; font-size: 11.5px; letter-spacing: .2em; }
+.bench .tb-in .sep { width: 1px; height: 14px; background: #3A403B; }
+.bench .tb-in .grow { flex: 1; }
+.bench .tb-in em { font-style: normal; color: #9AA396; padding-right: 7px; letter-spacing: .12em; }
+.bench .tb-in .dot {
+  width: 6px; height: 6px; border-radius: 50%; background: #5FD08A;
+  display: inline-block; margin-right: 8px !important; box-shadow: 0 0 0 3px rgba(95, 208, 138, .15);
+}
+
+/* ---------- 报头 ---------- */
+.bench .mast {
+  display: grid; grid-template-columns: 1fr auto; gap: 40px; align-items: end;
+  padding: 24px 22px 16px; border-bottom: 2px solid var(--ink);
+}
+.bench .mast .kick {
+  font-family: var(--mono); font-size: 10px; letter-spacing: .22em;
+  color: var(--mut); margin: 0 0 8px !important;
+}
+.bench .mast h1 { font-size: 26px !important; font-weight: 700 !important; letter-spacing: -.01em; }
+.bench .mast .sub {
+  font-size: 11.5px !important; color: var(--ink2) !important;
+  margin: 9px 0 0 !important; line-height: 1.7 !important; max-width: none;
+}
+.bench .mast .sub b { font-weight: 600 !important; color: var(--ink) !important; }
+.bench .stats { display: flex; border-left: 1px solid var(--line); }
+.bench .stats > div { padding: 0 20px; border-right: 1px solid var(--line); }
+.bench .stats dt {
+  font-family: var(--mono); font-size: 9px; letter-spacing: .14em;
+  color: var(--mut); margin-bottom: 5px;
+}
+.bench .stats dd {
+  font-family: var(--mono); font-size: 13px; color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 标签栏 ---------- */
+.gradio-container .tabs { background: transparent !important; border: 0 !important; margin: 0 !important; }
+.gradio-container .tabs .tab-wrapper { border: 0 !important; gap: 0 !important; }
+.gradio-container .tabs .tab-container[role="tablist"] {
+  display: flex !important; gap: 0 !important;
+  border-bottom: 1px solid var(--line) !important;
+  background: transparent !important; padding: 0 !important; margin: 22px 0 0 !important;
+}
+.gradio-container .tabs .tab-container[role="tablist"] > button[role="tab"] {
+  display: inline-flex !important; align-items: baseline !important; gap: 9px !important;
+  background: transparent !important; border: 1px solid transparent !important;
+  border-bottom: 0 !important; border-radius: 0 !important; box-shadow: none !important;
+  padding: 11px 22px 10px !important; height: auto !important; margin: 0 !important;
+  font-size: 12.5px !important; font-weight: 400 !important;
+  color: var(--mut) !important; line-height: 1.2 !important;
+}
+.gradio-container .tabs .tab-container[role="tablist"] > button[role="tab"]::before {
+  font-family: var(--mono) !important; font-size: 9px !important;
+  color: var(--faint) !important; letter-spacing: .06em;
+}
+.gradio-container .tabs .tab-container[role="tablist"] > button[role="tab"]:nth-child(1)::before { content: "01" !important; }
+.gradio-container .tabs .tab-container[role="tablist"] > button[role="tab"]:nth-child(2)::before { content: "02" !important; }
+.gradio-container .tabs .tab-container[role="tablist"] > button[role="tab"]:nth-child(3)::before { content: "03" !important; }
+.gradio-container .tabs .tab-container[role="tablist"] > button[role="tab"]:hover { color: var(--ink) !important; }
+.gradio-container .tabs .tab-container[role="tablist"] > button[role="tab"].selected {
+  background: var(--panel) !important; border-color: var(--line) !important;
+  border-bottom: 0 !important; color: var(--ink) !important; font-weight: 600 !important;
+  margin-bottom: -1px !important;
+}
+.gradio-container .tabs .tab-container[role="tablist"] > button[role="tab"].selected::before { color: var(--green) !important; }
+.gradio-container .tabitem { background: transparent !important; border: 0 !important; padding: 0 !important; }
+
+/* ---------- 面板 ---------- */
+.bpanel.bpanel-pad { padding: 26px 30px 30px !important; }
+.bpanel {
+  background: var(--panel) !important; border: 1px solid var(--line) !important;
+  border-radius: 0 !important; box-shadow: none !important;
+  gap: 0 !important; padding: 0 !important; overflow: hidden !important;
+}
+.bench .ph {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 22px; border-bottom: 1px solid var(--line2);
+  background: var(--panel);
+  font-family: var(--mono); font-size: 9px; letter-spacing: .16em; color: var(--mut);
+}
+.bench .ph b { font-weight: 400; color: var(--ink); letter-spacing: .1em; }
+.bio { gap: 0 !important; align-items: stretch !important; }
+.bio > .column { gap: 0 !important; padding: 0 !important; min-width: 0 !important; }
+.bio > .column:first-child { flex: 1 1 auto !important; }
+.bio > .column:last-child {
+  flex: 0 0 372px !important; max-width: 372px !important;
+  border-left: 1px solid var(--line);
+}
+
+/* ---------- 序列输入 ---------- */
+.gradio-container .seqbox {
+  border: 0 !important; background: transparent !important;
+  padding: 0 !important; min-width: 0 !important;
+}
+.gradio-container .seqbox > label {
+  display: block !important; padding: 12px 22px 11px !important;
+  border: 0 !important; background: transparent !important;
+}
+.gradio-container .seqbox [data-testid="block-info"] {
+  display: block !important; margin: 0 0 7px !important;
+  font-family: var(--mono) !important; font-size: 9px !important;
+  letter-spacing: .16em !important; color: var(--mut) !important; font-weight: 400 !important;
+}
+.gradio-container .seqbox textarea {
+  background: transparent !important; border: 0 !important; border-radius: 0 !important;
+  padding: 0 !important; box-shadow: none !important;
+  width: 100% !important; height: 138px !important; resize: none !important;
+  font-family: var(--mono) !important; font-size: 11.5px !important;
+  line-height: 1.95 !important; letter-spacing: .03em !important; color: var(--ink2) !important;
+}
+.gradio-container .seqbox textarea:focus { outline: none !important; border: 0 !important; }
+.bench .pmeta {
+  display: flex; justify-content: space-between; gap: 12px;
+  margin: 0 22px 14px !important; padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  font-family: var(--mono); font-size: 9.5px; letter-spacing: .06em; color: var(--mut);
+}
+.pmeta b { color: var(--ink); font-weight: 400; }
+
+/* ---------- 参数区 ---------- */
+.bio > .column.bpane-r { display: flex; flex-direction: column; padding: 14px 22px 16px !important; }
+.pl {
+  font-family: var(--mono); font-size: 9px; letter-spacing: .14em;
+  color: var(--mut); margin: 0 0 7px !important;
+}
+.gradio-container .taskradio {
+  border: 1px solid var(--line) !important; border-radius: 0 !important;
+  background: var(--panel) !important; padding: 0 !important; margin: 0 0 12px !important;
+  min-width: 0 !important; overflow: hidden !important;
+}
+.gradio-container .taskradio > [data-testid="block-info"] {
+  display: block !important; padding: 7px 9px 0 !important; margin: 0 !important;
+  font-family: var(--mono) !important; font-size: 9px !important;
+  letter-spacing: .14em !important; color: var(--mut) !important; font-weight: 400 !important;
+}
+.gradio-container .taskradio div.wrap:not(.default) {
+  display: flex !important; gap: 0 !important; flex-wrap: nowrap !important;
+  border-top: 1px solid var(--line); margin-top: 7px !important; overflow: hidden !important;
+}
+.gradio-container .taskradio div.wrap:not(.default) > label {
+  flex: 1 1 0 !important; display: flex !important;
+  align-items: center !important; justify-content: center !important;
+  height: 34px !important; padding: 0 !important; margin: 0 !important;
+  border: 0 !important; border-right: 1px solid var(--line) !important;
+  border-radius: 0 !important; background: var(--panel) !important;
+  font-size: 11.5px !important; color: var(--ink2) !important;
+  box-shadow: none !important; cursor: pointer;
+}
+.gradio-container .taskradio div.wrap:not(.default) > label:last-child { border-right: 0 !important; }
+.gradio-container .taskradio div.wrap:not(.default) > label.selected {
+  background: var(--ink) !important; color: #FFFFFF !important; font-weight: 600 !important;
+}
+.gradio-container .taskradio input[type="radio"] { display: none !important; }
+.bpane-r .brng { gap: 10px !important; margin: 0 0 12px !important; }
+.bpane-r .brng > * { flex: 1 1 0 !important; min-width: 0 !important; }
+.bpane-r .brng .block { padding: 0 !important; }
+.bpane-r .brng [data-testid="block-info"] {
+  display: block !important; margin: 0 0 6px !important;
+  font-family: var(--mono) !important; font-size: 9px !important;
+  letter-spacing: .14em !important; color: var(--mut) !important; font-weight: 400 !important;
+}
+.bpane-r .brng input[type="number"] {
+  background: #FCFCF9 !important; border: 1px solid var(--line) !important;
+  border-radius: 0 !important; height: 34px !important;
+  padding: 0 9px !important; font-family: var(--mono) !important;
+  font-size: 12px !important; color: var(--ink) !important;
+}
+
+/* ---------- 按钮 ---------- */
+.gradio-container button.primary {
+  width: 100% !important; height: 40px !important; min-height: 40px !important;
+  background: var(--ink) !important; border: 1px solid var(--ink) !important;
+  border-radius: 0 !important; color: #FFFFFF !important;
+  font-size: 12px !important; font-weight: 600 !important; letter-spacing: .02em !important;
+  box-shadow: none !important; margin: 0 0 12px !important;
+}
+.gradio-container button.primary::before {
+  content: "▶"; font-size: 8px; margin-right: 8px; opacity: .85; vertical-align: 1px;
+}
+.gradio-container button.primary:hover {
+  background: #000000 !important; border-color: #000000 !important;
+}
+.gradio-container button.primary:disabled { opacity: .5 !important; }
+
+/* ---------- 示例 ---------- */
+.gradio-container .bsamples {
+  display: flex !important; flex-wrap: wrap !important; gap: 0 !important;
+  margin: auto 0 0 !important; padding: 0 !important;
+}
+.gradio-container .bsamples::before {
+  content: "SAMPLES"; align-self: center; margin-right: 10px;
+  font-family: var(--mono); font-size: 9px; letter-spacing: .14em; color: var(--mut);
+}
+.gradio-container .bsamples > * {
+  flex: 0 0 auto !important; min-width: 0 !important; margin: 0 !important;
+}
+.gradio-container .bsamples button {
+  height: 24px !important; min-height: 24px !important; padding: 0 8px !important;
+  background: #FCFCF9 !important; border: 1px solid var(--line) !important;
+  border-right: 0 !important; border-radius: 0 !important; box-shadow: none !important;
+  font-family: var(--mono) !important; font-size: 10.5px !important;
+  color: var(--ink2) !important; line-height: 1 !important;
+}
+.gradio-container .bsamples > *:last-child button { border-right: 1px solid var(--line) !important; }
+.gradio-container .bsamples button:hover {
+  background: #F0F1EA !important; border-color: var(--ink) !important; color: var(--ink) !important;
+}
+
+/* ---------- 读数区 ---------- */
+.bench p, .bench dl, .bench dt, .bench dd, .bench span,
+.bench section, .bench header, .bench div, .bench em, .bench i {
+  margin: 0 !important;
+}
+.bench em, .bench i { font-style: normal; }
+.bench b { font-weight: 600; }
+.bench .readout { background: var(--panel); border: 1px solid var(--line); margin-top: 18px; }
+.bench .rh {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 10px 22px !important; border-bottom: 1px solid var(--line); background: #FAFAF5;
+  font-family: var(--mono); font-size: 9px; letter-spacing: .16em; color: var(--mut);
+}
+.bench .rh .t b { color: var(--ink); font-weight: 400; }
+.bench .rh .s { color: var(--green); letter-spacing: .1em; }
+.bench .rh .s.idle { color: var(--faint); }
+.bench .rgrid { display: grid; grid-template-columns: 1.05fr 1.35fr .92fr; }
+.bench .rgrid > div { padding: 19px 22px 21px !important; }
+.bench .rgrid > div + div { border-left: 1px solid var(--line2); }
+.bench .rk {
+  font-family: var(--mono); font-size: 9px; letter-spacing: .16em;
+  color: var(--mut); margin-bottom: 10px !important;
+}
+.bench .rbig { font-size: 25px !important; font-weight: 700 !important; letter-spacing: -.015em; line-height: 1.2; color: var(--ink); }
+.bench .rbig em {
+  display: block; font-family: var(--mono); font-size: 10.5px; color: var(--mut);
+  letter-spacing: .08em; margin-top: 5px !important; font-weight: 400;
+}
+.bench .rnum {
+  font-family: var(--mono); font-size: 42px; line-height: 1; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums; color: var(--ink);
+}
+.bench .meter {
+  position: relative; height: 9px; margin: 12px 0 5px !important;
+  border: 1px solid var(--line2);
+  background: repeating-linear-gradient(90deg, #E2E5DC 0 1px, #F7F8F3 1px 13px);
+}
+.bench .meter i { position: absolute; left: 0; top: 0; bottom: 0; display: block; background: var(--green); opacity: .9; }
+.bench .meterscale {
+  display: flex; justify-content: space-between;
+  font-family: var(--mono); font-size: 9px; color: var(--faint);
+}
+.bench .chip {
+  display: inline-block; font-family: var(--mono); font-size: 10px; letter-spacing: .08em;
+  padding: 3px 8px !important; border: 1px solid var(--amber);
+  color: var(--amber); background: #FCF6EC;
+}
+.bench .chip.ok { border-color: var(--green); color: var(--green); background: #F3FAF5; }
+.bench .small { font-size: 11px; line-height: 1.7; color: var(--mut); margin-top: 9px !important; }
+.bench .small + .small { margin-top: 6px !important; }
+.bench .small b { font-family: var(--mono); color: var(--ink); font-weight: 600; }
+
+/* ---------- 概率矩阵 ---------- */
+.bench .matrix { border-top: 1px solid var(--line); }
+.bench .mh {
+  display: grid; grid-template-columns: 208px 1fr 1fr; padding: 9px 22px !important;
+  border-bottom: 1px solid var(--line2);
+  font-family: var(--mono); font-size: 9px; letter-spacing: .14em; color: var(--mut);
+}
+.bench .mh span:nth-child(n + 2) { text-align: right; }
+.bench .mrow {
+  display: grid; grid-template-columns: 208px 1fr 1fr; align-items: center;
+  padding: 11px 22px !important; border-bottom: 1px solid var(--line2); font-size: 12px;
+}
+.bench .mrow:last-child { border-bottom: 0; }
+.bench .mrow .name { color: var(--ink); }
+.bench .cell {
+  display: grid; grid-template-columns: 1fr 62px; gap: 12px; align-items: center;
+  font-family: var(--mono); font-size: 12px; color: var(--ink2);
+  font-variant-numeric: tabular-nums; text-align: right;
+}
+.bench .cell .pbar { display: block; height: 5px; background: #DEE3D8; }
+.bench .cell .pbar i { display: block; height: 100%; background: #B9C2B6; }
+.bench .cell.on .pbar i { background: var(--green); }
+.bench .cell b { font-weight: 700; color: var(--ink); }
+
+/* ---------- 序列轨道 ---------- */
+.bench .trackpanel { background: var(--panel); border: 1px solid var(--line); margin-top: 18px; }
+.bench .track {
+  font-family: var(--mono); font-size: 11.5px; line-height: 2;
+  color: var(--ink2); white-space: nowrap; overflow-x: auto;
+  padding: 13px 22px 15px !important;
+}
+.bench .tr { white-space: nowrap; }
+.bench .tp {
+  display: inline-block; width: 4em; padding-right: .9em; text-align: right;
+  font-size: 9.5px; color: var(--faint); font-variant-numeric: tabular-nums;
+}
+.bench .nt { display: inline-block; width: 1.04ch; text-align: center; }
+.bench .g { margin-left: 1ch !important; }
+.bench .b-a { color: #1D6B45; }
+.bench .b-c { color: #1B5A96; }
+.bench .b-g { color: #94631A; }
+.bench .b-t { color: #96322E; }
+.bench .hlwrap {
+  display: inline-block; background: #E3EAD9;
+  box-shadow: inset 0 -1.5px 0 #A9B79E;
+}
+.bench .tr.more { font-size: 10px; color: var(--mut); padding-top: 6px !important; }
+
+/* ---------- 扫描区 ---------- */
+.bench .scan { background: var(--panel); border: 1px solid var(--line); margin-top: 18px; }
+.bench .gridp { display: grid; grid-template-columns: repeat(4, 1fr); border-bottom: 1px solid var(--line2); }
+.bench .gridp > div { padding: 13px 22px 14px !important; }
+.bench .gridp > div + div { border-left: 1px solid var(--line2); }
+.bench .gridp dt {
+  font-family: var(--mono); font-size: 9px; letter-spacing: .12em;
+  color: var(--mut); margin-bottom: 6px !important;
+}
+.bench .gridp dd {
+  font-family: var(--mono); font-size: 12.5px; color: var(--ink);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.bench .scanbody { display: grid; grid-template-columns: 1fr 400px; }
+.bench .scanbody > div { padding: 15px 22px 17px !important; }
+.bench .scanbody > div + div { border-left: 1px solid var(--line2); }
+.bench .bars { display: flex; align-items: flex-end; gap: 2px; height: 104px; border-bottom: 1px solid var(--line); }
+.bench .bars i { flex: 1 1 0; min-width: 2px; display: block; background: #C6CDC4; }
+.bench .bars i.top { background: var(--green); }
+.bench .axline { position: relative; height: 15px; margin-top: 5px !important; }
+.bench .axline i {
+  position: absolute; top: 0; transform: translateX(-50%);
+  font-family: var(--mono); font-size: 9px; color: var(--faint); white-space: nowrap;
+}
+.bench .axline i.e { transform: none; }
+.bench .axline i.s { transform: translateX(-100%); }
+.bench .tops { font-family: var(--mono); font-size: 11px; font-variant-numeric: tabular-nums; }
+.bench .tops .th, .bench .tops .r {
+  display: grid; grid-template-columns: 46px 34px 34px 1fr;
+  padding: 5.5px 0 !important; border-bottom: 1px solid var(--line2);
+}
+.bench .tops .th {
+  font-size: 9px; letter-spacing: .12em; color: var(--mut);
+  border-bottom: 1px solid var(--line);
+}
+.bench .tops .r:last-child { border-bottom: 0; }
+.bench .tops .d { text-align: right; color: var(--blue); }
+.bench .note {
+  padding: 12px 22px 14px !important; border-top: 1px solid var(--line2);
+  font-size: 10.5px; line-height: 1.8; color: var(--mut);
+}
+.bench .hint { padding: 13px 22px !important; font-size: 11px; color: var(--mut); border-top: 1px solid var(--line2); }
+.bench .pagefoot {
+  display: flex; justify-content: space-between; gap: 24px; padding: 0 22px;
+  margin-top: 16px !important; font-family: var(--mono);
+  font-size: 9.5px; letter-spacing: .04em; color: var(--faint);
+}
+.bench .hint b { color: var(--ink); }
+
+/* ---------- 键值 / 空状态 ---------- */
+.bench .kv { border-top: 1px solid var(--line); }
+.bench .kv > div {
+  display: grid; grid-template-columns: 104px 1fr;
+  padding: 10px 22px !important; border-bottom: 1px solid var(--line2); font-size: 12px;
+}
+.bench .kv dt { font-family: var(--mono); font-size: 9.5px; letter-spacing: .1em; color: var(--mut); }
+.bench .kv dd { color: var(--ink); }
+.bench .kv dd.txt { font-family: var(--ui); color: var(--ink2); font-size: 11.5px; }
+.bench .legend {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  padding: 16px 0 18px !important;
+}
+.bench .legend > div { padding: 0 22px !important; }
+.bench .legend > div + div { border-left: 1px solid var(--line2); }
+.bench .legend dt { font-size: 11.5px; font-weight: 600; color: var(--ink); margin-bottom: 5px !important; }
+.bench .legend dd { font-size: 11px; line-height: 1.7; color: var(--mut); }
+.bench .alert { margin: 0 !important; padding: 19px 22px !important; border-left: 3px solid var(--red); }
+.bench .alert-t { font-size: 13px; font-weight: 600; color: var(--red); margin-bottom: 6px !important; }
+.bench .alert-b {
+  font-family: var(--mono); font-size: 11.5px; color: var(--ink2);
+  line-height: 1.7; word-break: break-all;
+}
+.bench .alert-h { font-size: 11px; color: var(--mut); margin-top: 10px !important; }
+
+/* ---------- 图片 ---------- */
+.gradio-container .image-container {
+  border: 1px solid var(--line) !important; border-radius: 0 !important;
+  background: var(--panel) !important; box-shadow: none !important;
+  width: 100% !important; margin-top: 18px !important;
+}
+.gradio-container .image-container img { width: 100% !important; height: auto !important; display: block; }
+.gradio-container .image-container .icon-button,
+.gradio-container .image-container .icon-buttons,
+.gradio-container .image-container .download-button,
+.gradio-container .image-container .empty { display: none !important; }
+
+/* ---------- 关于页 ---------- */
+.prose h2 {
+  font-size: 15px; font-weight: 600; letter-spacing: -.01em;
+  margin: 34px 0 12px; padding-top: 13px; border-top: 1px solid var(--line);
+}
+.prose h3 { font-size: 13px; font-weight: 600; margin: 22px 0 8px; }
+.prose p, .prose li { font-size: 12.5px; line-height: 1.86; color: var(--ink2); max-width: none; }
+.prose ul, .prose ol { padding-left: 1.3em !important; margin: 12px 0 !important; }
+.prose ul { list-style: disc outside !important; }
+.prose ol { list-style: decimal outside !important; }
+.prose li { margin: 6px 0 !important; }
+.prose li::marker { color: var(--faint); }
+.prose strong { color: var(--ink); font-weight: 600; }
+.prose code {
+  font-family: var(--mono) !important; font-size: 11.5px !important;
+  background: #EFEFE6 !important; padding: 1px 5px !important; border-radius: 0;
+}
+.prose a { color: var(--ink); text-decoration: none; border-bottom: 1px solid #B9BDB4; padding-bottom: .5px; }
+.prose a:hover { border-bottom-color: var(--ink); }
+.prose tr { border: 0 !important; }
+.prose table {
+  font-family: var(--mono) !important; font-size: 11px !important;
+  border-collapse: collapse !important; width: 100% !important;
+  margin: 16px 0 !important; border: 0 !important;
+}
+.prose table td:nth-child(n + 3), .prose table th:nth-child(n + 3) { text-align: right !important; }
+.prose th, .prose td {
+  padding: 8px 12px !important; border: 0 !important;
+  border-bottom: 1px solid var(--line2) !important;
+  text-align: left; white-space: nowrap; vertical-align: top;
+}
+.prose th {
+  font-family: var(--ui) !important; font-size: 10.5px !important;
+  font-weight: 500 !important; color: var(--mut) !important;
+  border-bottom: 1px solid var(--line) !important;
+}
+.prose blockquote {
+  border-left: 2px solid var(--line); padding-left: 14px;
+  margin: 16px 0; color: var(--mut); font-size: 12px;
+}
+
+/* ---------- 窄屏 ---------- */
+@media (max-width: 1100px) {
+  html body .gradio-container { padding: 0 22px 44px !important; }
+  .tb-in { padding: 0 22px; gap: 16px; }
+  .tb-in .opt { display: none; }
+  .bench .rgrid { grid-template-columns: 1fr 1fr; }
+  .bench .rgrid > div:nth-child(3) { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line2); }
+  .bench .scanbody { grid-template-columns: 1fr; }
+  .bench .scanbody > div + div { border-left: 0; border-top: 1px solid var(--line2); }
+  .bench .mh, .bench .mrow { grid-template-columns: 150px 1fr 1fr; }
+  .bio > .column:last-child { flex: 0 0 300px !important; max-width: 300px !important; }
+}
+@media (max-width: 980px) {
+  .bio { flex-direction: column !important; align-items: stretch !important; }
+  .bio > .column:last-child {
+    flex: 1 1 auto !important; max-width: none !important;
+    border-left: 0 !important; border-top: 1px solid var(--line);
+  }
+}
+@media (max-width: 820px) {
+  .bench .mast { grid-template-columns: 1fr; gap: 16px; }
+  .bench .tb-in .opt-m { display: none; }
+  .bench .rgrid { grid-template-columns: 1fr; }
+  .bench .rgrid > div + div { border-left: 0; border-top: 1px solid var(--line2); }
+  .bench .gridp { grid-template-columns: 1fr 1fr; }
+  .bench .mh, .bench .mrow { grid-template-columns: 1fr; gap: 6px; }
+  .bench .mh span:nth-child(n + 2) { display: none; }
+  .bench .cell { grid-template-columns: 1fr 56px; }
+}
 """
+
+TOPBAR = f"""<div class="bench"><div class="topbar"><div class="tb-in">
+  <span class="brand">SEQUENCE TRIAGE</span>
+  <span class="sep"></span>
+  <span><span class="dot"></span>READY</span>
+  <span class="opt-m"><em>MODEL</em>DNABERT-2 · 117M</span>
+  <span class="grow"></span>
+  <span class="opt"><em>CPU</em>{torch_threads()} THREADS</span>
+  <span class="opt"><em>PROBES</em>4</span>
+</div></div></div>"""
+
+MAST = f"""
+<div class="bench"><header class="mast">
+  <div>
+    <p class="kick">GUE BENCH ／ PROMOTER · SPLICE_SITE</p>
+    <h1>序列判读台</h1>
+    <p class="sub">同一段序列，<b>k-mer 词频基线</b>与 <b>DNABERT-2 冻结表征</b>各判一次；
+    再逐位突变，看探针盯着哪几个碱基。参数冻结，不重新训练。</p>
+  </div>
+  <dl class="stats">
+    <div><dt>MODEL</dt><dd>117M</dd></div>
+    <div><dt>PROBES</dt><dd>4</dd></div>
+    <div><dt>CLASSES</dt><dd>2 / 3</dd></div>
+    <div><dt>THREADS</dt><dd>{torch_threads()}</dd></div>
+  </dl>
+</header></div>"""
+
+SEC_CLS_IN = """<div class="bench"><div class="ph">
+  <span><b>01</b> ／ SEQUENCE IN</span><span>ACGT · 20–2000 BP</span>
+</div></div>"""
+
+SEC_ISM_IN = """<div class="bench"><div class="ph">
+  <span><b>01</b> ／ SEQUENCE IN</span><span>ACGT · 20–2000 BP · 建议 100–400 BP</span>
+</div></div>"""
+
+META_IN = """<div class="bench"><div class="pmeta">
+  <span>ALPHABET <b>ACGT</b> · LENGTH <b>20–2000</b> bp</span>
+</div></div>"""
+
+META_ISM = """<div class="bench"><div class="pmeta">
+  <span>ALPHABET <b>ACGT</b> · 400 bp 约 120 条突变体</span>
+</div></div>"""
+
+FOOTER = """<div class="bench"><div class="pagefoot">
+  <span>NO RE-TRAINING · PROBES FROM models/probes ｜ 首次运行载入 DNABERT-2（约 440 MB）</span>
+  <span>GUE promoter / splice_site · 结果表见 results/</span>
+</div></div>"""
+
+EMPTY_CLS = """<div class="bench"><section class="readout">
+  <div class="rh"><span class="t">READOUT ／ 尚未运行</span><span class="s idle">○ IDLE</span></div>
+  <div class="legend">
+    <div><dt>预测</dt><dd>取 DNABERT-2 的最高分作判读，次高一并列出，margin 即两者之差。</dd></div>
+    <div><dt>概率刻度</dt><dd>0–1 线性刻度，填充长度等于该类别概率；softmax 未做温度校准。</dd></div>
+    <div><dt>基线对照</dt><dd>k-mer 同判记 MATCH，异判记 MISMATCH。两个概率不可相减。</dd></div>
+  </div>
+</section></div>"""
+
+EMPTY_ISM = """<div class="bench"><section class="readout">
+  <div class="rh"><span class="t">SCAN ／ 尚未运行</span><span class="s idle">○ IDLE</span></div>
+  <div class="legend">
+    <div><dt>窗口</dt><dd>只对设定区间逐位替换，默认 180–220；超过 500 位会截断。</dd></div>
+    <div><dt>逐位峰值</dt><dd>每位取三种替换里 |Δ| 最大者，柱高按区间最大值归一。</dd></div>
+    <div><dt>Top 位点</dt><dd>按 |Δscore| 降序；单格不构成独立效应，见热图与附注。</dd></div>
+  </div>
+</section></div>"""
+
+
+def render_hint(name: str, seq: str, task: str, note: str, label: int) -> str:
+    """点示例后立即显示的序列预览：先看序列，再看它是哪一类。"""
+    meta = TASK_META[task]
+    return f"""<div class="bench"><section class="readout">
+  <div class="rh"><span class="t">READOUT ／ <b>{len(seq)} BP</b> ／ {meta["n_classes"]}-CLASS</span>
+    <span class="s idle">○ 尚未运行</span></div>
+  <div class="kv">
+    <div><dt>真值类别</dt><dd>{esc(meta["labels"][label])}</dd></div>
+    <div><dt>序列来源</dt><dd class="txt">{esc(note)}</dd></div>
+  </div>
+  <p class="hint">点 <b>运行判读</b> 看 k-mer 与 DNABERT-2 各自给出什么；判读结果会替换这一栏。</p>
+</section>
+<section class="trackpanel">
+  <div class="ph"><span><b>03</b> ／ SEQUENCE 0–{len(seq)} NT</span><span>10 NT GROUPS</span></div>
+  {render_track(seq)}
+</section></div>"""
 
 
 def build_demo() -> gr.Blocks:
-    with gr.Blocks(title="DNA 基础模型冻结表征演示", theme=gr.themes.Soft(), css=CSS) as demo:
-        gr.Markdown(
-            "# DNA 基础模型冻结表征 · 序列分类与突变扫描\n"
-            "在 GUE 启动子 / 剪接位点任务上，对比 **k-mer 基线** 与 **DNABERT-2 线性探针**，"
-            "并用饱和突变扫描观察模型关注的碱基。全程 CPU、模型冻结、启动不训练。"
-        )
+    with gr.Blocks(title="DNA 序列判读台", theme=gr.themes.Base(), css=CSS) as demo:
+        gr.HTML(TOPBAR, elem_classes=["sysbar"])
+        gr.HTML(MAST)
 
-        with gr.Tab("序列分类"):
-            with gr.Row():
-                with gr.Column(scale=3):
-                    seq_in = gr.Textbox(
-                        label="DNA 序列（仅 A/C/G/T）",
-                        lines=7,
-                        placeholder="粘贴一条 300 bp（启动子）或 400 bp（剪接位点）的序列…",
-                    )
-                    with gr.Row():
-                        task_in = gr.Radio(
-                            choices=[("启动子识别（promoter）", "promoter"),
-                                     ("剪接位点识别（splice_site）", "splice_site")],
-                            value="promoter", label="任务", scale=2,
-                        )
-                        btn_cls = gr.Button("开始预测", variant="primary", scale=1)
-                    gr.Markdown("**示例序列**（点击直接填入）")
-                    with gr.Row():
-                        ex_buttons = [gr.Button(e["name"].split("（")[0], size="sm")
-                                      for e in EXAMPLES]
-                with gr.Column(scale=4):
-                    out_md = gr.Markdown("预测结果会显示在这里。")
-                    out_tbl = gr.Dataframe(
-                        headers=["类别", "k-mer 基线概率", "DNABERT-2 探针概率", "差值（探针−基线）"],
-                        datatype=["str", "str", "str", "str"],
-                        interactive=False, wrap=True, label="逐类别概率",
-                    )
+        with gr.Tabs():
+            with gr.Tab("序列判读"):
+                with gr.Column(elem_classes=["bpanel"]):
+                    gr.HTML(SEC_CLS_IN)
+                    with gr.Row(elem_classes=["bio"]):
+                        with gr.Column(elem_classes=["bpane"]):
+                            seq_in = gr.Textbox(
+                                label="SEQUENCE",
+                                lines=6,
+                                placeholder="300 bp（启动子）或 400 bp（剪接位点），仅 A/C/G/T",
+                                elem_classes=["seqbox"],
+                            )
+                            gr.HTML(META_IN)
+                        with gr.Column(elem_classes=["bpane-r"]):
+                            task_in = gr.Radio(
+                                choices=[("启动子", "promoter"), ("剪接位点", "splice_site")],
+                                value="promoter", label="TASK", elem_classes=["taskradio"],
+                            )
+                            btn_cls = gr.Button("运行判读", variant="primary")
+                            with gr.Row(elem_classes=["bsamples"]):
+                                ex_buttons = [gr.Button(e["name"].split("（")[0], size="sm")
+                                              for e in EXAMPLES]
 
-            for b, e in zip(ex_buttons, EXAMPLES):
-                b.click(lambda n=e["name"]: fill_example(n), outputs=[seq_in, task_in, out_md])
+                out_html = gr.HTML(EMPTY_CLS)
 
-            btn_cls.click(classify, inputs=[seq_in, task_in], outputs=[out_md, out_tbl])
+                for b, e in zip(ex_buttons, EXAMPLES):
+                    b.click(lambda s=e["sequence"], t=e["task"], n=e["note"], lb=e["label"]:
+                            (s, t, render_hint(e["name"], s, t, n, lb)),
+                            outputs=[seq_in, task_in, out_html])
 
-        with gr.Tab("突变扫描"):
-            gr.Markdown(
-                "对输入序列做**逐位饱和突变**（每个位置替换成其余 3 种碱基），"
-                "重新提取 DNABERT-2 表征并过线性探针，画 Δscore 热图。\n\n"
-                "> 耗时与长度成正比：400 bp 全序列约 40–60 s（CPU）；可只扫一段（如 180–220）。"
-            )
-            with gr.Row():
-                with gr.Column(scale=3):
-                    seq_ism = gr.Textbox(label="DNA 序列（仅 A/C/G/T）", lines=6,
-                                         placeholder="建议 100–400 bp；也可点击下方示例…")
-                    with gr.Row():
-                        task_ism = gr.Radio(
-                            choices=[("启动子识别", "promoter"), ("剪接位点识别", "splice_site")],
-                            value="splice_site", label="任务", scale=2,
-                        )
-                        with gr.Column(scale=2):
-                            start_in = gr.Number(value=180, label="起始位置（0-based）", precision=0)
-                            end_in = gr.Number(value=220, label="结束位置（不含）", precision=0)
-                    btn_ism = gr.Button("运行突变扫描", variant="primary")
-                    gr.Markdown("**示例序列**")
-                    with gr.Row():
-                        ex_ism_buttons = [gr.Button(e["name"].split("（")[0], size="sm")
-                                          for e in EXAMPLES if e["task"] == "splice_site"]
-                with gr.Column(scale=4):
-                    out_ism_md = gr.Markdown("结果会显示在这里。")
-                    out_img = gr.Image(label="Δscore 热图", type="filepath", height=430)
-                    out_top = gr.Dataframe(
-                        headers=["位置", "原始碱基", "替换为", "Δscore"],
-                        datatype=["number", "str", "str", "number"],
-                        interactive=False, label="|Δscore| 前 10 位点",
-                    )
+                btn_cls.click(classify, inputs=[seq_in, task_in], outputs=[out_html])
 
-            ism_examples = [e for e in EXAMPLES if e["task"] == "splice_site"]
-            for b, e in zip(ex_ism_buttons, ism_examples):
-                b.click(lambda n=e["name"]: fill_example(n), outputs=[seq_ism, task_ism, out_ism_md])
+            with gr.Tab("突变扫描"):
+                with gr.Column(elem_classes=["bpanel"]):
+                    gr.HTML(SEC_ISM_IN)
+                    with gr.Row(elem_classes=["bio"]):
+                        with gr.Column(elem_classes=["bpane"]):
+                            seq_ism = gr.Textbox(
+                                label="SEQUENCE", lines=6,
+                                placeholder="建议 100–400 bp，仅 A/C/G/T",
+                                elem_classes=["seqbox"],
+                            )
+                            gr.HTML(META_ISM)
+                        with gr.Column(elem_classes=["bpane-r"]):
+                            task_ism = gr.Radio(
+                                choices=[("启动子", "promoter"), ("剪接位点", "splice_site")],
+                                value="splice_site", label="TASK", elem_classes=["taskradio"],
+                            )
+                            with gr.Row(elem_classes=["brng"]):
+                                start_in = gr.Number(value=180, label="起始", precision=0)
+                                end_in = gr.Number(value=220, label="结束 END", precision=0)
+                            btn_ism = gr.Button("运行扫描", variant="primary")
+                            with gr.Row(elem_classes=["bsamples"]):
+                                ex_ism_buttons = [gr.Button(e["name"].split("（")[0], size="sm")
+                                                  for e in EXAMPLES if e["task"] == "splice_site"]
 
-            btn_ism.click(ism_scan, inputs=[seq_ism, task_ism, start_in, end_in],
-                          outputs=[out_ism_md, out_img, out_top])
+                out_ism_html = gr.HTML(EMPTY_ISM)
 
-        with gr.Tab("关于"):
-            gr.Markdown(ABOUT_MD)
+                out_img = gr.Image(label="Δscore 热图", type="filepath",
+                                   show_label=False, elem_classes=["fig"], visible=False)
+
+                ism_examples = [e for e in EXAMPLES if e["task"] == "splice_site"]
+                for b, e in zip(ex_ism_buttons, ism_examples):
+                    b.click(lambda s=e["sequence"], t=e["task"], n=e["note"], lb=e["label"]:
+                            (s, t, render_hint(e["name"], s, t, n, lb)),
+                            outputs=[seq_ism, task_ism, out_ism_html])
+
+                btn_ism.click(ism_scan, inputs=[seq_ism, task_ism, start_in, end_in],
+                              outputs=[out_ism_html, out_img])
+
+            with gr.Tab("关于"):
+                with gr.Column(elem_classes=["bpanel", "bpanel-pad"]):
+                    gr.Markdown(ABOUT_MD, elem_classes=["prose"])
+
+        gr.HTML(FOOTER)
 
     return demo
 
@@ -559,7 +1332,8 @@ def build_demo() -> gr.Blocks:
 def parse_args():
     ap = argparse.ArgumentParser(description="DNA 基础模型冻结表征演示界面")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 7860)))
-    ap.add_argument("--host", default="127.0.0.1")
+    # 默认只监听回环地址；托管平台（如 HF Spaces）会注入 GRADIO_SERVER_NAME=0.0.0.0
+    ap.add_argument("--host", default=os.environ.get("GRADIO_SERVER_NAME", "127.0.0.1"))
     ap.add_argument("--share", action="store_true", help="生成公网分享链接（需联网）")
     return ap.parse_args()
 
