@@ -688,7 +688,10 @@ ABOUT_MD = """
 """
 
 CSS = """
-:root, .dark {
+/* 用 html:root 而不是 :root 提高特异性：Gradio 5 的前端模板自己也定义了
+   :root{--bg: white; --col: ...}（templates/frontend/index.html），同特异性下
+   谁后出现谁赢，变量名撞车会让底色变回白色。加一层 html 后必定覆盖它。 */
+html:root, html.dark {
   --ink: #14181A;
   --ink2: #39413C;
   --mut: #6E766C;
@@ -705,13 +708,20 @@ CSS = """
   --ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
 }
 * { box-sizing: border-box; }
-html, body { background: var(--bg) !important; overflow-x: hidden; }
-html body .gradio-container {
+/* 底色与网格都铺到 html 画布上：html 的背景覆盖整个视口，且滚动时固定在底层。
+   body / gradio-app / .gradio-container 一律透明，让下面的画布透上来。
+   原来网格只画在 .gradio-container 上，而它被 max-width:1280px 居中，
+   两侧就没有网格、只剩一层纯色，看起来像"背景没铺满"。 */
+html {
   background-color: var(--bg) !important;
   background-image:
     linear-gradient(rgba(20, 24, 26, .035) 1px, transparent 1px),
     linear-gradient(90deg, rgba(20, 24, 26, .035) 1px, transparent 1px);
   background-size: 24px 24px;
+}
+body, gradio-app { background: transparent !important; overflow-x: hidden; }
+html body .gradio-container {
+  background: transparent !important;
   color: var(--ink) !important;
   font-family: var(--ui) !important;
   font-size: 13px;
