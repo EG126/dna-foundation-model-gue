@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -32,6 +33,10 @@ SPLITS = ("train", "dev", "test")
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser(
+        description="校验 embeddings/*.npy 的形状 / NaN / 标签对齐；需要 embeddings/ 与 data/processed/")
+    ap.parse_args()
+
     problems: list[str] = []
     print(f"{'文件':<46}{'shape':>16}  {'均值':>8}{'标准差':>8}{'有限':>6}")
     print("-" * 88)

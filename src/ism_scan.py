@@ -29,13 +29,14 @@ DNABERT-2 用 BPE 对 3~6-mer 做**动态分词**，单个碱基的替换可能�
 用法
 ----
   # 主实验：测试集里的一条真实供体序列（--task/--index 自动取序列并记录来源）
-  python src/ism_scan.py --task splice_site --split test --index 1788 --topk 10
+  # 3934 就是 results/ism_delta_matrix.npz 里 meta.index 记的那一条（0-based）
+  python src/ism_scan.py --task splice_site --split test --index 3934 --topk 10
 
   # 直接给序列
   python src/ism_scan.py --sequence ACGT... --task promoter --topk 10
 
   # 区段扫描（只扫 180~220，约 1/10 时间）
-  python src/ism_scan.py --task splice_site --index 1788 --start 180 --end 220
+  python src/ism_scan.py --task splice_site --index 3934 --start 180 --end 220
 
   # 换池化 / 换模型
   python src/ism_scan.py --sequence ... --model dnabert2 --pool cls

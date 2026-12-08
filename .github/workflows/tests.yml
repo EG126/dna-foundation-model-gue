@@ -37,3 +37,25 @@ jobs:
 
       - name: 示例数据自检（结构性回归防护）
         run: python data/make_sample.py --verify-only
+
+  space-sync:
+    # 部署包是单独 push 到 Space 的，和主仓库漂了不会报错，只会静默上线旧界面。
+    # 这里把它当结构性约束来守：改界面必须两处同步。
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: space/app.py 必须与根 app.py 逐字节相同
+        run: |
+          diff -q app.py space/app.py
+          diff -q data/sample/examples.json space/data/sample/examples.json
+
+      - name: Space 运行时资产与 frontmatter 必须齐全
+        run: |
+          for f in kmer_promoter_k6 kmer_splice_site_k6 promoter_dnabert2_mean splice_site_dnabert2_mean; do
+            test -s "space/models/probes/$f.joblib" || { echo "缺少探针 $f"; exit 1; }
+          done
+          grep -q '^sdk: gradio' space/README.md
+          grep -q '^app_file: app.py' space/README.md
+          grep -q '^app_port: 7860' space/README.md
+          echo "space/ 自检通过"

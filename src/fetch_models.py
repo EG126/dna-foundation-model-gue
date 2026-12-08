@@ -30,7 +30,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS_DIR = ROOT / "models"
-PROXY = os.environ.get("DL_PROXY", "http://127.0.0.1:7897")
+# 代理是可选件，默认直连。
+# 需要代理时：DL_PROXY=http://127.0.0.1:7897 python src/fetch_models.py ...
+# （这里曾把某台机器上的本地代理写成默认值，换机器或进 CI 时第一步就 curl: (7) 连不上。）
+PROXY = os.environ.get("DL_PROXY", "").strip()
+PROXY_ARGS = ["-x", PROXY] if PROXY else []
 PARTS = 8
 
 # 每个模型必需的文件（权重 + 配置 + 分词器 + trust_remote_code 的 py）
@@ -57,7 +61,7 @@ FILES = {
 
 def size_of(url: str) -> int:
     out = subprocess.run(
-        ["curl", "-sIL", "-x", PROXY, "--max-time", "40", url],
+        ["curl", "-sIL", *PROXY_ARGS, "--max-time", "40", url],
         capture_output=True, text=True, check=True).stdout
     n = 0
     for line in out.splitlines():
@@ -81,7 +85,7 @@ def fetch_part(url: str, part: Path, start: int, end: int, rounds: int = 6) -> N
         s = start + have
         with open(part, "ab") as f:
             subprocess.run(
-                ["curl", "-sL", "-x", PROXY, "--max-time", "120",
+                ["curl", "-sL", *PROXY_ARGS, "--max-time", "120",
                  "--speed-limit", "20000", "--speed-time", "20",
                  "-r", f"{s}-{end}", url],
                 stdout=f, stderr=subprocess.DEVNULL, check=False)
@@ -107,7 +111,7 @@ def download(repo: str, fname: str, dst_dir: Path, parts: int = PARTS) -> Path:
     # 小文件（json/txt/py）：直接整取覆盖。分块对它们没收益，反而会因为
     # CDN 不认 range 把 "Range not satisfiable" 文本写进文件里，导致 json 解析失败。
     if not total or total < 8_000_000:
-        subprocess.run(["curl", "-sL", "-x", PROXY, "--max-time", "600",
+        subprocess.run(["curl", "-sL", *PROXY_ARGS, "--max-time", "600",
                         "--retry", "3", "-o", str(dst), url], check=True)
         body = dst.read_bytes()
         # HF 对不存在的文件返回 "Entry not found"（15 字节），必须删掉，

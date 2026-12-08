@@ -23,3 +23,4 @@ pyarrow==26.0.1             # 读取原始 parquet
 matplotlib==3.11.2          # 对比图与 ISM 热图
 tqdm==4.70.1
 gradio==5.49.1              # app.py 演示界面
+pytest==9.2.0               # tests/（不影响 results/ 的数字）

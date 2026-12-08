@@ -9,12 +9,17 @@ extract_embeddings.py 是"跑完一个 split 就写一行"的，中途被打断�
   timing_source = estimated  中途被打断过（或只有合并动作），seconds 按同模型同任务的
                              实测吞吐反推，并在 notes 里注明
 
-用法：python src/rebuild_meta.py
+用法：python src/rebuild_meta.py [--dry-run]
+
+安全约定：一条 .npy 都没有时**不写文件**，保留仓库里已提交的那份表
+（早先的实现会先以 "w" 打开目标文件再校验，空克隆上跑一次就把表清成 0 字节）。
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
+import os
 import sys
 from pathlib import Path
 
@@ -56,6 +61,10 @@ SPLITS = ("train", "dev", "test")
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser(description="以实际 .npy 文件为准重建 results/embedding_meta.csv")
+    ap.add_argument("--dry-run", action="store_true", help="只打印结果，不写文件")
+    args = ap.parse_args()
+
     hist: dict[str, dict] = {}
     if OUT.exists():                       # 以脚本自己写过的行作为"实测耗时"来源
         with open(OUT, newline="", encoding="utf-8") as fh:
@@ -104,12 +113,22 @@ def main() -> int:
                     "timing_source": src,
                     "out_prefix": f"embeddings/{model}_<pool>_{task}_{split}.npy",
                 })
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    with open(OUT, "w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=list(rows[0]))
-        w.writeheader()
-        w.writerows(rows)
-    print(f"已写入 {OUT.relative_to(ROOT)}，共 {len(rows)} 行")
+    if not rows:
+        print(f"没有可写入的行（embeddings/ 下一条 .npy 都没有？），"
+              f"{OUT.relative_to(ROOT)} 保持原样未动。")
+        return 1
+
+    if args.dry_run:
+        print(f"[dry-run] 本应写入 {len(rows)} 行，未落盘")
+    else:
+        OUT.parent.mkdir(parents=True, exist_ok=True)
+        tmp = OUT.with_suffix(".csv.tmp")
+        with open(tmp, "w", newline="", encoding="utf-8") as fh:
+            w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+        os.replace(tmp, OUT)          # 原子替换，中途失败不会留下半张表
+        print(f"已写入 {OUT.relative_to(ROOT)}，共 {len(rows)} 行")
     for r in rows:
         print(f"  {r['model']:<9}{r['task']:<12}{r['split']:<6}{r['n_seq']:>7} 条  "
               f"{r['hidden_dim']:>5} 维  {r['seconds']:>8.1f}s  {r['seq_per_sec']:>7.2f} 条/s  "

@@ -24,6 +24,7 @@
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -72,6 +73,11 @@ def labels(task: str, split: str) -> np.ndarray:
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser(
+        description="探针 + k-mer 概率平均集成（w 在 dev 上选，test 只报数）；"
+                    "需要 embeddings/ 与 data/processed/")
+    ap.parse_args()
+
     rows, curves = [], {}
     for task in TASKS:
         y_dev, y_test = labels(task, "dev"), labels(task, "test")

@@ -28,7 +28,7 @@ DNA 基础模型（DNABERT-2、Nucleotide Transformer、HyenaDNA 等）在预训
 - **可解释性**：DNABERT-2 探针的逐位饱和突变扫描（ISM），输出 L×4 Δscore 矩阵与热图。
 - **集成对照**：探针 + k-mer 的概率平均，权重在 dev 上选；量化"表征互补性"与"模型选择"孰轻孰重。
 - **可自检**：30 个单元测试覆盖池化/指标/统计/输入校验中最容易静默出错的环节，GitHub Actions 在 3.11 与 3.13 上跑；
-  `scripts/quickstart.py` 让全新 clone 在 30 秒内产出可核对数字。
+  `scripts/quickstart.py` 让全新 clone 在几秒内产出可核对数字。
 - **交互演示**：`app.py` 提供三个标签页（序列分类 / 突变扫描 / 关于），启动时不训练、不联网（权重已在本地时）。
 
 ---
@@ -54,7 +54,8 @@ pip install -r requirements.lock.txt
 > 用于复现对齐。CPU 版 torch 已通过 `--extra-index-url` 指向 PyTorch 官方源，
 > 避免从 PyPI 拉取约 2.5 GB 的 CUDA 依赖。
 
-**不需要下载任何数据就能自检**（约 30 秒，只用随仓库提交的示例数据与探针）：
+**不需要下载任何数据就能自检**（全新 clone 约 2 秒；若本地已有 `embeddings/`，末尾会顺带跑一次集成预演，
+约 25 秒，只用随仓库提交的示例数据与探针）：
 
 ```bash
 python scripts/quickstart.py
@@ -69,7 +70,7 @@ python scripts/quickstart.py
 python app.py            # 打开 http://127.0.0.1:7860
 ```
 
-首次预测时才会载入 DNABERT-2（约 440 MB）。若 `models/dnabert2/` 不存在，会自动从 HuggingFace 下载；离线环境请先执行下文的权重下载命令。
+首次预测时才会载入 DNABERT-2（约 470 MB）。若 `models/dnabert2/` 不存在，会自动从 HuggingFace 下载；离线环境请先执行下文的权重下载命令。
 
 ---
 
@@ -105,8 +106,8 @@ python src/length_sweep.py --extract && python src/length_sweep.py
 python data/prepare_data.py            # parquet → 统一 csv，并做泄漏检查
 python data/make_sample.py             # 重新生成 data/sample/ 并自检（AUC / 阳性率是否偏离）
 python src/leakage_ablation.py         # 量化 train/test 重复序列对指标的影响
-python scripts/quickstart.py           # 不下载数据的三分钟自检
-pytest tests/ -q                        # 30 个单元测试（约 25 秒）
+python scripts/quickstart.py           # 不下载数据的秒级自检
+pytest tests/ -q                        # 30 个单元测试（约 20 秒）
 python src/verify_embeddings.py        # 校验 114 个 .npy 的形状/NaN/标签对齐
 python src/build_app_artifacts.py      # 固化 k-mer 基线模型（app.py 依赖，已随仓库提供）
 ```
@@ -158,13 +159,15 @@ python src/build_app_artifacts.py      # 固化 k-mer 基线模型（app.py 依�
   （promoter 0.32%）。剔除这些行后重算，k-mer 的 AUC 掉 0.0066、NT-500M 掉 0.0041，
   **ΔAUC 由 +0.0338 变为 +0.0363**——重复序列对基线的加成更大，因此不影响"冻结表征略优"的结论。
   见 `results/leakage_ablation.csv` 与「已知限制」第 1 条。
-- **池化的影响大于模型规模**：三个模型的 max 池化与 [CLS] 池化普遍比 mean 低 0.01–0.42 AUC（见完整表）。
-- 完整 18 行结果：`results/main_comparison.csv`；检验细节：`results/significance.json`。
+- **池化的影响大于模型规模**：12 个「模型 × 池化」组合里有 11 个低于同模型的 mean，最低 −0.421 AUC
+  （hyena / promoter / [CLS]）；唯一例外是 dnabert2 / splice / [CLS]，比 mean 高 0.009（见完整表）。
+- 完整结果：`results/main_comparison.csv`（18 行冻结配置 + 8 行 k-mer 基线，共 26 行）；检验细节：`results/significance.json`。
 
 **集成：把两个模型平均起来**（`src/ensemble_eval.py`）
 
-`pred_agreement_pct` 显示剪接任务上两个模型的预测只有 **51.4% 一致**——犯的错几乎不重叠，
-这是集成的强信号。把概率按 `w·探针 + (1−w)·k-mer` 平均，**w 只在 dev 上选，test 只用来报数**：
+`pred_agreement_pct` 显示剪接任务上两个模型的预测只有 **51.4% 一致**（这是**标签一致率**，不是错误
+重叠率；三分类下它比"两边都猜负类"的 56% 还低，说明两个模型都在偏离多数类，只凭这个数不能推出
+"错得不重叠"）。把概率按 `w·探针 + (1−w)·k-mer` 平均，**w 只在 dev 上选，test 只用来报数**：
 
 | 任务 | 冻结模型 | w* | test AUC（k-mer / 单模型 / 集成） | 相对最佳单模型 |
 |---|---|---|---|---|
@@ -196,7 +199,7 @@ python src/build_app_artifacts.py      # 固化 k-mer 基线模型（app.py 依�
 - **dev 选层与 test 最优层一致**（promoter 都是 L6，splice 都是 L5），所以这不是在 test 上挑层挑出来的。
 - **量级对比很说明问题**：剪接上"换模型"（k-mer → NT-500M）值 +0.0338 AUC，
   "改读第 5 层"值 **+0.0908**——是前者的 2.7 倍。也就是说，冻结表征怎么用（层、池化）
-  **比用哪个模型影响大一个量级**，这与主表"池化差异 0.01–0.42 AUC"的结论同向。
+  **比用哪个模型影响大一个量级**，这与主表"同一模型内换池化会差 0.01–0.42 AUC"的结论同向。
 - 另两个诚实的细节：启动子任务从 L0 的 0.9186 到最佳 0.9681 只涨 0.05，**12 层 Transformer 对这个任务贡献有限**；
   剪接任务则从 0.6536 涨到 0.8190，信号主要在中层被构造出来，随后在 L6 之后开始回落。
 - 最佳层（L5）的 0.8190 也高于前述集成最好的 0.7885——**"选层"这一步的收益，比"把两个模型平均"更大**。
@@ -264,7 +267,7 @@ python src/build_app_artifacts.py      # 固化 k-mer 基线模型（app.py 依�
 | 规模 | promoter 59,195 条（47,356 / 5,919 / 5,920）；splice_site 45,620 条（36,496 / 4,562 / 4,562） |
 | 官方归档 | GUE_v2（DNABERT-2 仓库 README 第 6 节给出的 Google Drive 链接） |
 | 实际获取 | ModelScope 镜像 `User040218/GUE`（官方归档的第三方再托管，非合成数据） |
-| 许可 | 镜像声明 `other`，使用须遵循原始数据提供方条款；代码仓库为 Apache-2.0。本项目**代码**用 MIT，**数据**不适用 MIT |
+| 许可 | 镜像声明 `other`，使用须遵循原始数据提供方条款。上游 DNABERT-2 仓库为 Apache-2.0；本项目**代码**用 MIT（见 `LICENSE`），**数据**不适用 MIT |
 | 引用 | 使用数据请引用 DNABERT-2（见下方 BibTeX） |
 
 真实性核验：样本总数、序列长度（promoter 全为 300 bp、splice 全为 400 bp）、字符集（仅 ACGT）与
@@ -289,6 +292,7 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 ```
 .
 ├── app.py                        # Gradio 三标签页演示（分类 / 突变扫描 / 关于）
+├── space/                        # HF Space 部署包（自包含：frontmatter + app.py + requirements + 4 个探针）
 ├── requirements.txt              # 宽松区间，跟随本机 Python
 ├── requirements.lock.txt         # 精确锁版本（复现论文数字用）
 ├── LICENSE                       # MIT
@@ -300,7 +304,7 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 │   ├── test_metrics.py
 │   └── test_app_input.py
 ├── scripts/
-│   └── quickstart.py             # 不下载数据的三分钟自检
+│   └── quickstart.py             # 不下载数据的秒级自检
 ├── data/
 │   ├── prepare_data.py           # parquet/csv → 统一 csv + 泄漏检查
 │   ├── make_sample.py            # 生成 data/sample/ 的分层随机抽样 + 自检（AUC/阳性率）
@@ -354,10 +358,33 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 
 ---
 
+## 部署（Hugging Face Space）
+
+`space/` 是一个**自包含**的 Space 包（约 350 KB）：`README.md` 带 frontmatter
+（`sdk: gradio` / `app_file: app.py` / `app_port: 7860`）、`app.py` 与根目录那一份逐字节相同、
+只带 20 个探针里的 4 个（263 KB）与 `data/sample/examples.json`。
+它不 import 仓库其它目录，单独推送即可跑。
+
+```bash
+git subtree push --prefix space <space-remote> main   # 或把 space/ 内容复制到 Space 仓库再 push
+```
+
+与根依赖的差异（都在 `space/requirements.txt` 里写明了）：
+
+- `scikit-learn==1.9.1` 贴死：探针是 pickle，跨 minor 版本反序列化会漂（根 `requirements.txt` 同样已钉）。
+- 加 `--extra-index-url https://download.pytorch.org/whl/cpu`，避免 Space 构建时拉约 2.5 GB CUDA 依赖。
+- 权重不打进包：首次预测从 `zhihan1996/DNABERT-2-117M` 下载（约 470 MB），所以**第一次点击会更慢**；
+  Space 每次重启都会重新下载。
+
+同步约束：`space/app.py` 必须与根 `app.py` 逐字节相同，`.github/workflows/tests.yml` 里有一道 diff 检查，
+改界面时两处都要更新（或先改根、再覆盖过去）。
+
+---
+
 ## 测试与持续集成
 
 ```bash
-pytest tests/ -q        # 30 passed，约 25 秒，纯 CPU，不需要任何模型权重
+pytest tests/ -q        # 30 passed，约 20 秒（首跑含编译约 50 秒），纯 CPU，不需要任何模型权重
 ```
 
 测试只覆盖"错了不会抛异常、只会让数字悄悄偏掉"的地方：
@@ -384,6 +411,9 @@ CI（`.github/workflows/tests.yml`）在 Python 3.11 / 3.13 上跑 `pytest`，�
    k-mer k=6 的 AUC 掉 0.0066、NT-500M 掉 0.0041，**ΔAUC 由 +0.0338 变为 +0.0363**，主结论不受影响；
    promoter 侧变动 < 0.0005。注意这是**部分校正**——探针仍在含重复序列的 train 上训练，近邻序列的传导未处理。
    本仓库不修改官方划分，以保证数字可与公开基准直接对照。
+   注意 `results/ablation/dedup_metrics.csv` 是**另一件事**：它删的是**训练侧**与 test 重复的行
+   （test 不动，splice k=6 AUC 0.7242 → 0.7143）；上面这段删的是**测试侧**重复行（0.7242 → 0.7176）。
+   两者不是同一张表的两个版本，别混读。
 2. **CPU 推理慢**：提取 104,815 条序列耗时 HyenaDNA 约 2.7 分钟、DNABERT-2 约 62.6 分钟、NT-500M 约 4 小时 24 分；演示界面的单条 ISM（400 bp）约 40–60 秒。
 3. **不支持微调**：所有预训练参数冻结，只训练线性读出。因此结论仅适用于"冻结表征 + 线性探针"，不能说明微调后的上限。
 4. **单次划分 + 伪重复**：主表基于官方 train/dev/test 单次划分；稳健性只做了 5 个种子的 90% 训练子集重复，

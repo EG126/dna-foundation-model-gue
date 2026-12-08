@@ -20,6 +20,7 @@ GUE 的官方 train/dev/test 划分中，`splice_reconstructed` 子集存在**�
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -89,6 +90,11 @@ def predict(task: str) -> dict[str, tuple[np.ndarray, np.ndarray]]:
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser(
+        description="量化 train/test 重复序列对指标的影响（只删重复的 test 行，train 不动）；"
+                    "需要 data/processed/")
+    ap.parse_args()
+
     rows = []
     for task in TASKS:
         test = pd.read_csv(PROC / task / "test.csv")

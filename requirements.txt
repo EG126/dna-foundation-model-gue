@@ -20,10 +20,12 @@ einops>=0.7                # nucleotide-transformer 的远程代码依赖
 numpy>=1.26,<3
 pandas>=2.0,<3             # gradio 5.x 要求 pandas<3.0
 scipy>=1.11
-scikit-learn>=1.3
+scikit-learn==1.9.1        # 与 models/probes/*.joblib 的 pickle 版本对齐：跨 minor 会漂
 joblib>=1.3
 pyarrow>=14                # 读取原始 parquet
 
 matplotlib>=3.7            # 对比图与 ISM 热图
 tqdm>=4.60
 gradio>=5.0,<6             # app.py 演示界面（6.x 会把 huggingface_hub 升到 2.x，破坏 transformers 4.49）
+
+pytest>=8                  # tests/ 的单元测试：装完即可 `pytest tests/ -q`

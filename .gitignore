@@ -30,8 +30,10 @@ server.log
 生物信息学课程项目_选题与实施手册.md
 .workbuddy/
 
-# ---- 本地设计稿、截图与部署副本（不入库）----
+# ---- 本地设计稿与旧部署副本（不入库）----
 design/
-space/
 deploy_site/
 .wbapp_*.genie
+
+# space/ 是 HF Space 部署包，**入库**（部署产物要能被 review、能直接 push 到 Space）。
+# 它曾被当作"本地部署副本"忽略，结果远程仓库里根本没有可部署的东西。
