@@ -15,12 +15,15 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
 
 torch>=2.4,<3
-# triton 是 torch 自己在 Linux x86_64 上声明的依赖（torch 2.9.1 → triton==3.5.1），
-# 而创空间镜像里装的是 CPU 变体，没带上它。DNABERT-2 的 flash_attn_triton.py 顶层就
-# `import triton`，不装会被 transformers 的 check_imports 拦在加载之前（不是网络问题）。
-# CPU 上不会真的执行 triton kernel（flash_attn_qkvpacked_func 为 None 时走 PyTorch attention）。
-# 无 Windows 轮子，故带平台标记：本地 Windows 跳过，Linux 部署时安装。
-triton==3.5.1 ; sys_platform == "linux" and platform_machine == "x86_64"
+# 这里**故意不装 triton**。DNABERT-2 远端 bert_layers.py:161 用
+#     if self.p_dropout or flash_attn_qkvpacked_func is None
+# 选注意力实现，而 config.json 里 attention_probs_dropout_prob = 0.0。所以一旦 triton 装上，
+# flash_attn_qkvpacked_func 不再是 None、p_dropout 又为 0，两条同时满足 → 它会在 CPU 上
+# 调用 Triton kernel。CPU 没有 CUDA 后端，必失败（不是"会自动降级"）。
+# 不装 triton 时，flash_attn_triton.py 的顶层 import 失败，被 bert_layers.py:28 的 try
+# 捕获成 None，自动走 PyTorch attention —— 这正是拟合线性探针时的前向路径。
+# 代价：从 hub 直接加载权重时，transformers 的 check_imports 会先拦一次（报缺 triton）。
+# 解法是把权重放到 models/dnabert2/ 走离线分支，见 scripts/make_studio_package.py --with-weights。
 transformers>=4.40,<5      # 三个模型都要 trust_remote_code
 tokenizers>=0.19,<0.22     # 需与 transformers 版本匹配
 huggingface_hub>=0.23,<1.0 # 与 transformers 4.x、gradio 5.x 的公共区间

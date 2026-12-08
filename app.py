@@ -176,6 +176,13 @@ def load_backbone():
         model.eval()
         for p in model.parameters():
             p.requires_grad_(False)
+        # 兜底：环境里若真有 triton（GPU 版 torch 常自带），远端代码会切到 Triton kernel。
+        # 本项目只在 CPU 上推理，而 eval 模式下 dropout 是恒等变换，把 p_dropout 抬成非零
+        # 只是把开关拨回 PyTorch attention，数值不变（与拟合探针时的前向路径一致）。
+        if not torch.cuda.is_available():
+            for m in model.modules():
+                if hasattr(m, "p_dropout"):
+                    m.p_dropout = 1.0
         if tok.pad_token is None:
             tok.pad_token = tok.eos_token if tok.eos_token is not None else tok.cls_token
         tok.padding_side = "right"

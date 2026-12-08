@@ -70,9 +70,17 @@ python scripts/quickstart.py
 python app.py            # 打开 http://127.0.0.1:7860
 ```
 
-首次预测时才会载入 DNABERT-2（约 470 MB）。若 `models/dnabert2/` 不存在，会自动下载——
+首次预测时才会载入 DNABERT-2（约 468 MB）。若 `models/dnabert2/` 不存在，会自动下载——
 默认走 `HF_ENDPOINT=https://hf-mirror.com` 镜像（国内直连 huggingface.co 会超时）；
 想用官方源就在启动前 `export HF_ENDPOINT=https://huggingface.co`。完全离线请先执行下文的权重下载命令。
+
+> **不要为了绕开「缺 triton」而去装 triton。** 从 hub 加载时 transformers 会先静态检查远端建模文件，
+> `flash_attn_triton.py` 顶层就 `import triton`，因此会报 `requires ... triton`。但 triton 一旦装上，
+> `bert_layers.py:161` 的判据 `if self.p_dropout or flash_attn_qkvpacked_func is None` 两条同时不成立
+> （`config.json` 里 `attention_probs_dropout_prob = 0.0`），它会改去调用 Triton kernel——CPU 没有
+> CUDA 后端，必失败。正确做法是把权重放到 `models/dnabert2/` 走离线分支：
+> 那时 `flash_attn_triton.py` 的导入失败被 `try` 捕获成 `None`，自动走 PyTorch attention，
+> 也就是拟合探针时的同一条路径。
 
 ---
 
@@ -390,17 +398,24 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 
 **A. 上传文件夹**（页面上的「创建创空间 → 空间文件」拖拽框）
 
-魔搭会把整个目录传上去，而仓库根目录里躺着 `.git/`、`models/dnabert2/`（447 MB）、
-`embeddings/`（数 GB）——这些都被 `.gitignore` 排除、线上本来也读不到，直接拖根目录纯属浪费上传时间。
+魔搭会把整个目录传上去，而仓库根目录里躺着 `.git/`、`embeddings/`（数 GB）
+——这些都被 `.gitignore` 排除、线上本来也读不到，直接拖根目录纯属浪费上传时间。
 所以先抽一个最小目录：
 
 ```bash
-python scripts/make_studio_package.py      # → dist/studio/，10 个文件，约 363 KB
+python scripts/make_studio_package.py --with-weights   # → dist/studio/，19 个文件，约 447 MB
 ```
 
-脚本只取 `app.py` 运行时会打开的东西（`requirements.txt` / `ms_deploy.json` / `README.md` / `LICENSE` /
-`data/sample/examples.json` / `models/probes/` 里被 `TASK_META` 引用的 4 个探针），
-清单里的探针名是从 `app.py` 源码扫出来的，将来加任务不会漏。
+**建议带 `--with-weights`**：把 `models/dnabert2/` 一起放进包里，`app.py` 见到
+`models/dnabert2/config.json` 就设 `HF_HUB_OFFLINE=1` 并直接读本地路径，首次点击**不再下载**
+468 MB，也不再依赖 hf-mirror 在容器内是否可达。代价是上传体积从 393 KB 涨到 447 MB（一次性）。
+
+不加这个开关则只打 10 个文件、393 KB，线上首次点击会下载权重，且**容器重启会重下**。
+
+脚本其余部分只取 `app.py` 运行时会打开的东西（`requirements.txt` / `ms_deploy.json` / `README.md` /
+`LICENSE` / `data/sample/examples.json` / `models/probes/` 里被 `TASK_META` 引用的 4 个探针），
+清单里的探针名是从 `app.py` 源码扫出来的，将来加任务不会漏；权重那份会校验
+`config.json` / `bert_layers.py` / tokenizer / `pytorch_model.bin`（或 `model.safetensors`）是否齐备。
 然后把 `dist/studio` 整个文件夹拖进虚线框，**部署设置照 `ms_deploy.json` 填**。
 
 > 上传完先在文件页看一眼：根目录应当直接是 `app.py`，而不是 `studio/app.py`。
@@ -411,7 +426,9 @@ python scripts/make_studio_package.py      # → dist/studio/，10 个文件，�
 同步 `EG126/dna-foundation-model-gue` 的 `main` 即可，之后推送就会触发重建，不用再上传。
 代价是整个仓库（4.3 MB，不含被忽略的权重与嵌入）都会被拉过去。
 
-启动后首次点「运行判读」会下载 470 MB 权重（见下），之后常驻内存；**容器重启会重下**。
+启动后首次点「运行判读」的耗时取决于有没有带权重：包内带 `models/dnabert2/` 时命中上表第 1 档，
+只花载入时间（本机实测 15.9 s 首次、之后常驻内存，单条前向 0.8 s）；不带则要下 468 MB，
+**容器重启会重下**。
 
 权重来源按优先级三档，都在 `app.py` 的 `resolve_backbone_src()` 里：
 
@@ -430,8 +447,9 @@ python scripts/make_studio_package.py      # → dist/studio/，10 个文件，�
 
 > 已知未验证：`hf-mirror` 首次下载那条路（本地验证是把权重放好后跑的，包结构本身确认可用：
 > k-mer 0.8727、DNABERT-2 0.7263，与上文锚点表一致）。
-> DNABERT-2 的远程代码 `bert_layers.py` 里 `triton` 是软依赖，缺了只告警、退回纯 PyTorch attention，
-> CPU 上实测就是这个状态（13.6 s 含加载）。
+> 第 1 档（离线）已实测：`HF_HUB_OFFLINE=1`、来源为本地路径、`p_dropout` 被强制为非零 →
+> 走 PyTorch attention（日志里那句 `Unable to import Triton; defaulting ... to pytorch` 就是这个状态）。
+> 这也是依赖里**故意不装 triton** 的原因：装上会切到 Triton kernel，CPU 上无后端。
 
 ---
 

@@ -69,6 +69,15 @@ jobs:
           test -s dist/studio/data/sample/examples.json
           n=$(ls dist/studio/models/probes/*.joblib | wc -l)
           [ "$n" -ge 4 ] || { echo "探针只打进去 $n 个"; exit 1; }
+          # --with-weights 是部署时实际用的那条路径（包内带 447 MB 权重，线上走离线分支）。
+          # CI 上仓库没有权重目录，跑不了完整打包，所以只守住这个开关别被重构掉。
+          python scripts/make_studio_package.py --help | grep -q -- "--with-weights" \
+            || { echo "make_studio_package.py 丢失了 --with-weights 开关"; exit 1; }
+          if [ -f models/dnabert2/config.json ]; then
+            python scripts/make_studio_package.py --with-weights --out dist/_w | tail -1
+            test -s dist/_w/models/dnabert2/config.json || { echo "--with-weights 没带上权重"; exit 1; }
+            rm -rf dist/_w
+          fi
           echo "打包目录 $n 个探针，共 $(du -sk dist/studio | cut -f1) KB"
 
       - name: ms_deploy.json 与平台约定自洽
