@@ -35,5 +35,6 @@ design/
 deploy_site/
 .wbapp_*.genie
 
-# space/ 是 HF Space 部署包，**入库**（部署产物要能被 review、能直接 push 到 Space）。
-# 它曾被当作"本地部署副本"忽略，结果远程仓库里根本没有可部署的东西。
+# 部署产物**不单独打包**：仓库根目录本身就是魔搭创空间（app.py + requirements.txt + ms_deploy.json）。
+# 换句话说，凡是被这里忽略的运行时资产（models/dnabert2/、data/processed/、embeddings/），
+# 线上都不存在，只能运行时下载——不要指望它们在创空间里能读到。

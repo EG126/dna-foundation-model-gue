@@ -38,24 +38,57 @@ jobs:
       - name: 示例数据自检（结构性回归防护）
         run: python data/make_sample.py --verify-only
 
-  space-sync:
-    # 部署包是单独 push 到 Space 的，和主仓库漂了不会报错，只会静默上线旧界面。
-    # 这里把它当结构性约束来守：改界面必须两处同步。
+  studio-check:
+    # 魔搭创空间从 GitHub 同步**整个仓库**，并在根目录找 app.py / requirements.txt。
+    # 根目录结构一旦走样（挪进子目录、挪走探针），部署会失败且报错很含糊，所以这里当结构性约束守。
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: space/app.py 必须与根 app.py 逐字节相同
-        run: |
-          diff -q app.py space/app.py
-          diff -q data/sample/examples.json space/data/sample/examples.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"   # 与 ms_deploy.json 的 base_image 一致
+          cache: pip
 
-      - name: Space 运行时资产与 frontmatter 必须齐全
+      - name: 部署入口与运行时资产必须齐备
         run: |
+          test -s app.py
+          test -s requirements.txt
+          test -s ms_deploy.json
+          test -s data/sample/examples.json
           for f in kmer_promoter_k6 kmer_splice_site_k6 promoter_dnabert2_mean splice_site_dnabert2_mean; do
-            test -s "space/models/probes/$f.joblib" || { echo "缺少探针 $f"; exit 1; }
+            test -s "models/probes/$f.joblib" || { echo "缺少探针 $f"; exit 1; }
           done
-          grep -q '^sdk: gradio' space/README.md
-          grep -q '^app_file: app.py' space/README.md
-          grep -q '^app_port: 7860' space/README.md
-          echo "space/ 自检通过"
+
+      - name: ms_deploy.json 与平台约定自洽
+        run: |
+          python - <<'PY'
+          import json
+          c = json.load(open("ms_deploy.json", encoding="utf-8"))
+          assert c["sdk_type"] == "gradio", c
+          assert c["sdk_version"], "gradio 类型必须写 sdk_version"
+          assert c["base_image"], "gradio 类型必须写 base_image"
+          assert "py311" in c["base_image"], c["base_image"]
+          assert "port" not in c, "port 只给 docker 类型用，gradio 类型不要写"
+          assert c["resource_configuration"].startswith("platform/"), "免费实例是 platform/2v-cpu-16g-mem"
+          print("ms_deploy.json ok:", c["sdk_version"], c["base_image"])
+          PY
+          # requirements 里的 gradio pin 必须与 sdk_version 一致，否则线上版本和界面 CSS 会对不上
+          python - <<'PY'
+          import json, re, pathlib
+          sdk = json.load(open("ms_deploy.json", encoding="utf-8"))["sdk_version"]
+          req = pathlib.Path("requirements.txt").read_text(encoding="utf-8")
+          assert re.search(rf"^gradio=={re.escape(sdk)}(?:\s|$)", req, re.M), f"requirements.txt 未钉 gradio=={sdk}"
+          print("gradio pin 与 sdk_version 一致")
+          PY
+
+      - name: 按部署视角冷启动（不加载权重）
+        run: |
+          pip install numpy joblib "gradio==5.49.1"
+          python app.py --port 7865 > /tmp/studio.log 2>&1 &
+          for i in $(seq 1 30); do
+            sleep 2
+            code=$(curl -s -m 3 -o /dev/null -w "%{http_code}" http://127.0.0.1:7865/ || true)
+            [ "$code" = "200" ] && { echo "首页 HTTP 200（${i}x2s）"; exit 0; }
+          done
+          echo "启动失败，日志："; tail -40 /tmp/studio.log; exit 1

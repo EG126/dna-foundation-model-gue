@@ -2,11 +2,15 @@
 #
 # 安装：pip install -r requirements.txt
 #
+# 这份文件同时是魔搭创空间（ModelScope Studio）的依赖清单：创空间从仓库根目录读它，
+# 所以新增依赖时别拆成两份，否则线上和本地会漂。
+#
 # 需要与论文数字逐位对齐的复现环境，请改用：
 #     pip install -r requirements.lock.txt
 # 那份是实测跑出 results/ 下所有数字的精确版本（Python 3.13.14 / Windows 11 / CPU only）。
 #
 # torch 走 PyTorch 官方 CPU 源，避免从 PyPI 拉取约 2.5 GB 的 CUDA 依赖。
+# 创空间的基础镜像（ubuntu22.04-py311-torch2.9.1-*）已预装 torch，这条约束直接满足、不会重装。
 # 若你的平台没有对应轮子，pip 会报错——此时请按提示选择本机可用版本。
 --extra-index-url https://download.pytorch.org/whl/cpu
 
@@ -26,6 +30,6 @@ pyarrow>=14                # 读取原始 parquet
 
 matplotlib>=3.7            # 对比图与 ISM 热图
 tqdm>=4.60
-gradio>=5.0,<6             # app.py 演示界面（6.x 会把 huggingface_hub 升到 2.x，破坏 transformers 4.49）
+gradio==5.49.1             # 与 ms_deploy.json 的 sdk_version 对齐；界面 CSS 按 5.49 的 DOM 结构写的
 
 pytest>=8                  # tests/ 的单元测试：装完即可 `pytest tests/ -q`

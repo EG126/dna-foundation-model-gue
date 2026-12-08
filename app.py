@@ -15,13 +15,16 @@ DNA 基础模型冻结表征 · 交互式演示界面（Gradio）
   （由 `src/build_app_artifacts.py` 预训练），DNABERT-2 探针来自
   `models/probes/<task>_dnabert2_mean.joblib`（由 `src/probe_eval.py` 产出）。
 - **模型懒加载**：DNABERT-2（117M）在第一次点击预测时才载入，冷启动只需几秒。
-- **本地优先**：`models/dnabert2/` 存在则离线加载；不存在则回退到 HuggingFace id（需联网）。
+- **本地优先**：`models/dnabert2/` 存在则离线加载；不存在则回退到 HuggingFace，
+  且默认经 `HF_ENDPOINT` 镜像下载（可用环境变量覆盖）。
 - **CPU 可跑**：默认限制线程数，避免笔记本降频；单条 400 bp 序列约 0.1 s。
+- **可直接托管**：入口在仓库根目录，`ms_deploy.json` 声明魔搭创空间（ModelScope Studio）运行配置。
 
 运行
 ----
-  python app.py                     # http://127.0.0.1:7860
-  python app.py --port 7861 --share # 自定义端口 / 公网分享
+  python app.py                          # http://127.0.0.1:7860（监听 0.0.0.0）
+  python app.py --host 127.0.0.1         # 只监听本机回环
+  python app.py --port 7861 --share      # 自定义端口 / 公网分享
 """
 
 from __future__ import annotations
@@ -32,15 +35,28 @@ import time
 from html import escape
 from pathlib import Path
 
-import gradio as gr
-import joblib
-import numpy as np
-
 ROOT = Path(__file__).resolve().parent
 MODEL_DIR = ROOT / "models"
 PROBE_DIR = MODEL_DIR / "probes"
 CACHE_DIR = ROOT / ".app_cache"
 FIG_DIR = ROOT / "figures"
+DNABERT2_LOCAL = MODEL_DIR / "dnabert2"
+DNABERT2_HF_ID = "zhihan1996/DNABERT-2-117M"
+
+# 这几个环境变量必须在 import gradio / transformers **之前**设好：
+# huggingface_hub 在 import 时就把 HF_ENDPOINT、HF_HUB_OFFLINE 读进模块常量，之后再改不生效。
+if (DNABERT2_LOCAL / "config.json").exists():
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")  # 本地已有权重：全程离线
+elif not os.environ.get("HF_ENDPOINT"):
+    # 本地没有权重：默认走国内镜像。魔搭创空间与国内主机直连 huggingface.co 会超时。
+    # 想走官方源，启动前 export HF_ENDPOINT=https://huggingface.co 即可。
+    os.environ["HF_ENDPOINT"] = "https://hf-mirror.com"
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+os.environ.setdefault("MPLBACKEND", "Agg")
+
+import gradio as gr  # noqa: E402  （必须在上面那组环境变量之后导入）
+import joblib  # noqa: E402
+import numpy as np  # noqa: E402
 
 BASES = "ACGT"
 BASE_IDX = {b: i for i, b in enumerate(BASES)}
@@ -64,13 +80,6 @@ TASK_META = {
         "kmer": PROBE_DIR / "kmer_splice_site_k6.joblib",
     },
 }
-
-# DNABERT-2 权重若已存在，全程离线；否则回退到 hub id（首次会下载 ~440 MB）
-DNABERT2_LOCAL = MODEL_DIR / "dnabert2"
-if (DNABERT2_LOCAL / "config.json").exists():
-    os.environ.setdefault("HF_HUB_OFFLINE", "1")
-os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
-os.environ.setdefault("MPLBACKEND", "Agg")
 
 _CACHE: dict = {}
 
@@ -114,6 +123,29 @@ def load_kmer(task: str) -> dict:
     return _CACHE[key]
 
 
+def resolve_backbone_src() -> str:
+    """权重来源，按优先级：本地目录 > 魔搭模型 id > HuggingFace（默认镜像）。
+
+    魔搭创空间的基础镜像自带 modelscope SDK，所以第二条不发额外依赖：
+    设 `DNABERT2_MODELSCOPE_ID=<owner>/<model>` 即可改从魔搭拉取，
+    适用于 hf-mirror 不通或想固定自己那份权重的情况。
+    """
+    if (DNABERT2_LOCAL / "config.json").exists():
+        return str(DNABERT2_LOCAL)
+    ms_id = os.environ.get("DNABERT2_MODELSCOPE_ID", "").strip()
+    if ms_id:
+        try:
+            from modelscope import snapshot_download
+        except ImportError as exc:
+            raise RuntimeError(
+                "设置了 DNABERT2_MODELSCOPE_ID，但环境里没有 modelscope SDK；"
+                "先 `pip install modelscope`（魔搭创空间基础镜像已自带）。"
+            ) from exc
+
+        return snapshot_download(ms_id, cache_dir=str(CACHE_DIR / "modelscope"))
+    return DNABERT2_HF_ID
+
+
 def load_backbone():
     """载入冻结的 DNABERT-2（只做前向，不训练）。"""
     if "backbone" not in _CACHE:
@@ -121,9 +153,18 @@ def load_backbone():
         from transformers import AutoModel, AutoTokenizer
 
         torch.set_num_threads(torch_threads())
-        src = str(DNABERT2_LOCAL) if (DNABERT2_LOCAL / "config.json").exists() else "zhihan1996/DNABERT-2-117M"
-        tok = AutoTokenizer.from_pretrained(src, trust_remote_code=True)
-        model = AutoModel.from_pretrained(src, trust_remote_code=True)
+        src = resolve_backbone_src()
+        try:
+            tok = AutoTokenizer.from_pretrained(src, trust_remote_code=True)
+            model = AutoModel.from_pretrained(src, trust_remote_code=True)
+        except Exception as exc:  # 网络问题是首次点击最常见的失败原因，补一句可操作的提示
+            raise RuntimeError(
+                f"加载 DNABERT-2 失败（来源 {src}）：{exc}\n"
+                f"当前 HF_ENDPOINT={os.environ.get('HF_ENDPOINT', '(默认)')}。"
+                "若该地址不可达，可改走魔搭：设置环境变量 "
+                "DNABERT2_MODELSCOPE_ID=<owner>/<model> 后重启，"
+                "或把权重放到 models/dnabert2/ 下改用离线加载。"
+            ) from exc
         model.eval()
         for p in model.parameters():
             p.requires_grad_(False)
@@ -1332,8 +1373,9 @@ def build_demo() -> gr.Blocks:
 def parse_args():
     ap = argparse.ArgumentParser(description="DNA 基础模型冻结表征演示界面")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 7860)))
-    # 默认只监听回环地址；托管平台（如 HF Spaces）会注入 GRADIO_SERVER_NAME=0.0.0.0
-    ap.add_argument("--host", default=os.environ.get("GRADIO_SERVER_NAME", "127.0.0.1"))
+    # 托管平台（魔搭创空间 / HF Spaces）要求监听 0.0.0.0:7860，且不保证注入 GRADIO_SERVER_NAME，
+    # 所以默认就对外监听；本地只想自己看时用 --host 127.0.0.1。
+    ap.add_argument("--host", default=os.environ.get("GRADIO_SERVER_NAME") or "0.0.0.0")
     ap.add_argument("--share", action="store_true", help="生成公网分享链接（需联网）")
     return ap.parse_args()
 

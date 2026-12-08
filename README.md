@@ -70,7 +70,9 @@ python scripts/quickstart.py
 python app.py            # 打开 http://127.0.0.1:7860
 ```
 
-首次预测时才会载入 DNABERT-2（约 470 MB）。若 `models/dnabert2/` 不存在，会自动从 HuggingFace 下载；离线环境请先执行下文的权重下载命令。
+首次预测时才会载入 DNABERT-2（约 470 MB）。若 `models/dnabert2/` 不存在，会自动下载——
+默认走 `HF_ENDPOINT=https://hf-mirror.com` 镜像（国内直连 huggingface.co 会超时）；
+想用官方源就在启动前 `export HF_ENDPOINT=https://huggingface.co`。完全离线请先执行下文的权重下载命令。
 
 ---
 
@@ -292,8 +294,8 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 ```
 .
 ├── app.py                        # Gradio 三标签页演示（分类 / 突变扫描 / 关于）
-├── space/                        # HF Space 部署包（自包含：frontmatter + app.py + requirements + 4 个探针）
-├── requirements.txt              # 宽松区间，跟随本机 Python
+├── ms_deploy.json                # 魔搭创空间运行配置（sdk_type / sdk_version / base_image / 资源档）
+├── requirements.txt              # 宽松区间，跟随本机 Python；同时是创空间的依赖清单
 ├── requirements.lock.txt         # 精确锁版本（复现论文数字用）
 ├── LICENSE                       # MIT
 ├── README.md
@@ -358,26 +360,57 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 
 ---
 
-## 部署（Hugging Face Space）
+## 部署（魔搭创空间 / ModelScope Studio）
 
-`space/` 是一个**自包含**的 Space 包（约 350 KB）：`README.md` 带 frontmatter
-（`sdk: gradio` / `app_file: app.py` / `app_port: 7860`）、`app.py` 与根目录那一份逐字节相同、
-只带 20 个探针里的 4 个（263 KB）与 `data/sample/examples.json`。
-它不 import 仓库其它目录，单独推送即可跑。
+**仓库根目录就是创空间仓库**，不另做部署副本：`app.py` 是入口、`requirements.txt` 由平台安装、
+`ms_deploy.json` 声明运行配置。魔搭的 Gradio 类型硬性要求入口在根目录，子目录不会被识别，
+所以这里不再保留第二份 `space/`（两份 `app.py` 只会漂）。
 
-```bash
-git subtree push --prefix space <space-remote> main   # 或把 space/ 内容复制到 Space 仓库再 push
+```json
+{
+  "$schema": "https://modelscope.cn/api/v1/studios/deploy_schema.json",
+  "sdk_type": "gradio",
+  "sdk_version": "5.49.1",
+  "base_image": "ubuntu22.04-py311-torch2.9.1-modelscope1.35.0",
+  "resource_configuration": "platform/2v-cpu-16g-mem"
+}
 ```
 
-与根依赖的差异（都在 `space/requirements.txt` 里写明了）：
+三个数都不是随手写的：
 
-- `scikit-learn==1.9.1` 贴死：探针是 pickle，跨 minor 版本反序列化会漂（根 `requirements.txt` 同样已钉）。
-- 加 `--extra-index-url https://download.pytorch.org/whl/cpu`，避免 Space 构建时拉约 2.5 GB CUDA 依赖。
-- 权重不打进包：首次预测从 `zhihan1996/DNABERT-2-117M` 下载（约 470 MB），所以**第一次点击会更慢**；
-  Space 每次重启都会重新下载。
+- `sdk_version` 与 `requirements.txt` 里的 `gradio==5.49.1` 同一个值（界面的 CSS 按 5.49 的 DOM 写，
+  两者漂了会掉样式）；CI 里有断言守着，改一处忘了另一处会红。
+- `base_image` 里带 `py311` 和 `torch2.9.1`：`torch>=2.4` 因此直接满足，构建时不会从 PyPI 拉 CUDA 版
+  （那一步约 2.5 GB，占满免费实例的构建窗口）。
+- `platform/2v-cpu-16g-mem` 是**对所有用户免费**的那档（2 vCPU / 16 GB）。本模型 117M 参数，
+  单条 400 bp 前向约 0.1 s，CPU 够用；不需要 xGPU。
 
-同步约束：`space/app.py` 必须与根 `app.py` 逐字节相同，`.github/workflows/tests.yml` 里有一道 diff 检查，
-改界面时两处都要更新（或先改根、再覆盖过去）。
+创建步骤：
+
+1. 创空间页 →「创建创空间」，SDK 选 **Gradio**、版本 5.49.1、实例选 2vCPU/16GB；
+   或在「快速部署创建」里直接读 `ms_deploy.json`。
+2. 代码来源选 GitHub，同步 `EG126/dna-foundation-model-gue` 的 `main`。
+   同步完在文件页确认根目录有 `app.py`、`requirements.txt`、`ms_deploy.json`、`models/probes/`、`data/sample/`。
+3. 启动后首次点「运行判读」会下载 470 MB 权重（见下），之后常驻内存；**容器重启会重下**。
+
+权重来源按优先级三档，都在 `app.py` 的 `resolve_backbone_src()` 里：
+
+| 优先级 | 条件 | 行为 |
+|---|---|---|
+| 1 | `models/dnabert2/config.json` 存在 | 直接读本地，全程离线（`HF_HUB_OFFLINE=1`） |
+| 2 | 环境变量 `DNABERT2_MODELSCOPE_ID=<owner>/<model>` | `modelscope.snapshot_download` 拉到 `.app_cache/`（基础镜像自带 modelscope SDK，不加依赖） |
+| 3 | 以上都不满足 | 走 `HF_ENDPOINT`，默认 `https://hf-mirror.com` |
+
+第 2 档是兜底：如果 hf-mirror 哪天不通，把权重传成一个自己的魔搭模型库，在创空间的环境变量里填上 id 即可，
+不用改代码、不用重新打包。这个变量也可以直接写进 `ms_deploy.json` 的 `environment_variables` 字段。
+
+构建期的排查口子：若 build 日志卡在 `download.pytorch.org`（该索引在国内偶发慢），
+而基础镜像本来就带 torch，把 `requirements.txt` 顶部那行 `--extra-index-url` 拿掉不影响结果；
+卡在 `pypi.org` 同理，给创空间配 `PIP_INDEX_URL` 指向国内镜像即可。
+
+> 已知未验证：`ubuntu22.04-py311-torch2.9.1` 这档镜像下首次下载 + `trust_remote_code` 加载
+> （DNABERT-2 的远程代码 `bert_layers.py` 里 `triton` 是软依赖，缺了会退回纯 PyTorch attention，
+> CPU 上没问题）尚未在真机跑过；本地是在 Python 3.13 + torch 2.x + 已缓存权重下验证的。
 
 ---
 
@@ -401,6 +434,11 @@ pytest tests/ -q        # 30 passed，约 20 秒（首跑含编译约 50 秒）�
 CI（`.github/workflows/tests.yml`）在 Python 3.11 / 3.13 上跑 `pytest`，并额外执行
 `python data/make_sample.py --verify-only`——这一条是结构性的：若有人重新生成示例数据时又引入
 抽样偏差，CI 会直接变红。
+
+另有一个 `studio-check` job，用**部署视角**验一遍：根目录的 `app.py` / `requirements.txt` /
+`ms_deploy.json` / 4 个探针是否齐备，`ms_deploy.json` 的 `gradio` pin 是否与 `requirements.txt` 一致，
+以及在没有权重的情况下 `python app.py` 能否真的起来（轮询首页 HTTP 200）。
+它挡的是"本地跑得通、搬上创空间 404"这类问题——比如有人把入口挪进子目录，或者只在一个地方改了 gradio 版本。
 
 ---
 
