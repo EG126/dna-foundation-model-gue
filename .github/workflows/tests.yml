@@ -80,6 +80,34 @@ jobs:
           fi
           echo "打包目录 $n 个探针，共 $(du -sk dist/studio | cut -f1) KB"
 
+      - name: 版本区间不能触发 pip 回溯
+        # transformers 4.50 起要求 tokenizers>=0.22。如果 transformers 只写 <5、tokenizers 却钉
+        # <0.22，pip 不会报"无解"，而是从 4.57.6 逐个版本往下回溯，每个候选在真装时都是一个
+        # 12 MB 轮子。2026-12-08 创空间构建就死在这条链上（第三个轮子读超时）。
+        run: |
+          python - <<'PY'
+          import pathlib, re
+          from packaging.specifiers import SpecifierSet
+
+          req = pathlib.Path("requirements.txt").read_text(encoding="utf-8")
+
+          def upper(name):
+              m = re.search(rf"^{name}\s*([^#\n]*)", req, re.M)
+              assert m, f"requirements.txt 里找不到 {name}"
+              spec = SpecifierSet(m.group(1).strip())
+              u = re.search(r"<\s*([0-9][0-9.]*)", str(spec))
+              assert u, f"{name} 没写上界，求解器会一路往下试：{spec}"
+              return tuple(int(x) for x in u.group(1).split(".")), spec
+
+          tf, tf_spec = upper("transformers")
+          tk, tk_spec = upper("tokenizers")
+          if tk <= (0, 22):   # transformers 4.50+ 要求 tokenizers>=0.22，两端必须同侧
+              assert tf <= (4, 50), (
+                  f"tokenizers 上界 {tk_spec} 卡在 0.22 以下，transformers 上界必须是 <4.50，"
+                  f"现在写的是 {tf_spec} → pip 会逐个版本回溯到超时")
+          print(f"区间自洽：transformers {tf_spec} / tokenizers {tk_spec}")
+          PY
+
       - name: ms_deploy.json 与平台约定自洽
         run: |
           python - <<'PY'

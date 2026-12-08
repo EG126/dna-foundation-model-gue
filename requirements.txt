@@ -24,8 +24,15 @@ torch>=2.4,<3
 # 捕获成 None，自动走 PyTorch attention —— 这正是拟合线性探针时的前向路径。
 # 代价：从 hub 直接加载权重时，transformers 的 check_imports 会先拦一次（报缺 triton）。
 # 解法是把权重放到 models/dnabert2/ 走离线分支，见 scripts/make_studio_package.py --with-weights。
-transformers>=4.40,<5      # 三个模型都要 trust_remote_code
-tokenizers>=0.19,<0.22     # 需与 transformers 版本匹配
+# transformer 的上界**必须**是 <4.50，不能写成 <5。
+# transformers 4.50 起把 tokenizers 提到 >=0.22，和下一行的 <0.22 直接互斥；写成 <5 时 pip
+# 不报"无解"，而是从 4.57.6 逐个版本往下回溯（4.57.6 → 4.57.5 → … → 4.55.4 共 10 个候选），
+# 每个候选在真实安装时都要下一个 12 MB 轮子，累计约 120 MB。
+# 2026-12-08 创空间构建就死在这条回溯上：镜像只有 130–400 kB/s，第三个轮子下到 6.8 MB 时
+# ReadTimeout（60 s 默认读超时）→ exit code 2。收紧到 <4.50 后求解器一次命中 4.49.0。
+# 4.49.0 也正是 requirements.lock.txt 里跑出 results/ 全部数字的版本。
+transformers>=4.40,<4.50   # 三个模型都要 trust_remote_code
+tokenizers>=0.19,<0.22     # 与 transformers 4.49 的配套区间，见上一条
 huggingface_hub>=0.23,<1.0 # 与 transformers 4.x、gradio 5.x 的公共区间
 safetensors>=0.4
 einops>=0.7                # nucleotide-transformer 的远程代码依赖
