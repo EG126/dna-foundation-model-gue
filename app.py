@@ -157,14 +157,22 @@ def load_backbone():
         try:
             tok = AutoTokenizer.from_pretrained(src, trust_remote_code=True)
             model = AutoModel.from_pretrained(src, trust_remote_code=True)
-        except Exception as exc:  # 网络问题是首次点击最常见的失败原因，补一句可操作的提示
-            raise RuntimeError(
-                f"加载 DNABERT-2 失败（来源 {src}）：{exc}\n"
-                f"当前 HF_ENDPOINT={os.environ.get('HF_ENDPOINT', '(默认)')}。"
-                "若该地址不可达，可改走魔搭：设置环境变量 "
-                "DNABERT2_MODELSCOPE_ID=<owner>/<model> 后重启，"
-                "或把权重放到 models/dnabert2/ 下改用离线加载。"
-            ) from exc
+        except Exception as exc:
+            msg = str(exc)
+            if "requires the following packages" in msg or "No module named" in msg:
+                # 远端建模文件的顶层 import 没被满足：静态检查先于运行，网络修不了它
+                hint = (
+                    "这是依赖缺失，不是网络问题：transformers 在加载前静态检查远端建模文件，"
+                    "发现有顶层 import 未安装。按上面报的包名补进 requirements.txt 后重新构建。"
+                )
+            else:
+                hint = (
+                    f"当前 HF_ENDPOINT={os.environ.get('HF_ENDPOINT', '(默认)')}。"
+                    "若该地址不可达，可改走魔搭：设置环境变量 "
+                    "DNABERT2_MODELSCOPE_ID=<owner>/<model> 后重启，"
+                    "或把权重放到 models/dnabert2/ 下改用离线加载。"
+                )
+            raise RuntimeError(f"加载 DNABERT-2 失败（来源 {src}）：{msg}\n{hint}") from exc
         model.eval()
         for p in model.parameters():
             p.requires_grad_(False)
