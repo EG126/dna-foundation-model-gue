@@ -306,7 +306,8 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 │   ├── test_metrics.py
 │   └── test_app_input.py
 ├── scripts/
-│   └── quickstart.py             # 不下载数据的秒级自检
+│   ├── quickstart.py             # 不下载数据的秒级自检
+│   └── make_studio_package.py    # 抽出可上传到创空间的最小目录 → dist/studio/
 ├── data/
 │   ├── prepare_data.py           # parquet/csv → 统一 csv + 泄漏检查
 │   ├── make_sample.py            # 生成 data/sample/ 的分层随机抽样 + 自检（AUC/阳性率）
@@ -385,13 +386,32 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 - `platform/2v-cpu-16g-mem` 是**对所有用户免费**的那档（2 vCPU / 16 GB）。本模型 117M 参数，
   单条 400 bp 前向约 0.1 s，CPU 够用；不需要 xGPU。
 
-创建步骤：
+创空间的两种创建方式，本仓库都能用：
 
-1. 创空间页 →「创建创空间」，SDK 选 **Gradio**、版本 5.49.1、实例选 2vCPU/16GB；
-   或在「快速部署创建」里直接读 `ms_deploy.json`。
-2. 代码来源选 GitHub，同步 `EG126/dna-foundation-model-gue` 的 `main`。
-   同步完在文件页确认根目录有 `app.py`、`requirements.txt`、`ms_deploy.json`、`models/probes/`、`data/sample/`。
-3. 启动后首次点「运行判读」会下载 470 MB 权重（见下），之后常驻内存；**容器重启会重下**。
+**A. 上传文件夹**（页面上的「创建创空间 → 空间文件」拖拽框）
+
+魔搭会把整个目录传上去，而仓库根目录里躺着 `.git/`、`models/dnabert2/`（447 MB）、
+`embeddings/`（数 GB）——这些都被 `.gitignore` 排除、线上本来也读不到，直接拖根目录纯属浪费上传时间。
+所以先抽一个最小目录：
+
+```bash
+python scripts/make_studio_package.py      # → dist/studio/，10 个文件，约 363 KB
+```
+
+脚本只取 `app.py` 运行时会打开的东西（`requirements.txt` / `ms_deploy.json` / `README.md` / `LICENSE` /
+`data/sample/examples.json` / `models/probes/` 里被 `TASK_META` 引用的 4 个探针），
+清单里的探针名是从 `app.py` 源码扫出来的，将来加任务不会漏。
+然后把 `dist/studio` 整个文件夹拖进虚线框，**部署设置照 `ms_deploy.json` 填**。
+
+> 上传完先在文件页看一眼：根目录应当直接是 `app.py`，而不是 `studio/app.py`。
+> 如果是后者，把内层文件拖出来重传——魔搭只在根目录找入口。
+
+**B. Git 同步**（创空间创建时选 GitHub）
+
+同步 `EG126/dna-foundation-model-gue` 的 `main` 即可，之后推送就会触发重建，不用再上传。
+代价是整个仓库（4.3 MB，不含被忽略的权重与嵌入）都会被拉过去。
+
+启动后首次点「运行判读」会下载 470 MB 权重（见下），之后常驻内存；**容器重启会重下**。
 
 权重来源按优先级三档，都在 `app.py` 的 `resolve_backbone_src()` 里：
 
@@ -408,9 +428,10 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 而基础镜像本来就带 torch，把 `requirements.txt` 顶部那行 `--extra-index-url` 拿掉不影响结果；
 卡在 `pypi.org` 同理，给创空间配 `PIP_INDEX_URL` 指向国内镜像即可。
 
-> 已知未验证：`ubuntu22.04-py311-torch2.9.1` 这档镜像下首次下载 + `trust_remote_code` 加载
-> （DNABERT-2 的远程代码 `bert_layers.py` 里 `triton` 是软依赖，缺了会退回纯 PyTorch attention，
-> CPU 上没问题）尚未在真机跑过；本地是在 Python 3.13 + torch 2.x + 已缓存权重下验证的。
+> 已知未验证：`hf-mirror` 首次下载那条路（本地验证是把权重放好后跑的，包结构本身确认可用：
+> k-mer 0.8727、DNABERT-2 0.7263，与上文锚点表一致）。
+> DNABERT-2 的远程代码 `bert_layers.py` 里 `triton` 是软依赖，缺了只告警、退回纯 PyTorch attention，
+> CPU 上实测就是这个状态（13.6 s 含加载）。
 
 ---
 

@@ -60,6 +60,17 @@ jobs:
             test -s "models/probes/$f.joblib" || { echo "缺少探针 $f"; exit 1; }
           done
 
+      - name: 最小部署目录能生成且不缺文件
+        # 魔搭的「上传文件夹」方式要把这个目录整个传上去，清单漏一个文件 = 线上首次点击才报错
+        run: |
+          python scripts/make_studio_package.py --out dist/studio
+          test -s dist/studio/app.py
+          test -s dist/studio/ms_deploy.json
+          test -s dist/studio/data/sample/examples.json
+          n=$(ls dist/studio/models/probes/*.joblib | wc -l)
+          [ "$n" -ge 4 ] || { echo "探针只打进去 $n 个"; exit 1; }
+          echo "打包目录 $n 个探针，共 $(du -sk dist/studio | cut -f1) KB"
+
       - name: ms_deploy.json 与平台约定自洽
         run: |
           python - <<'PY'

@@ -33,6 +33,7 @@ server.log
 # ---- 本地设计稿与旧部署副本（不入库）----
 design/
 deploy_site/
+dist/
 .wbapp_*.genie
 
 # 部署产物**不单独打包**：仓库根目录本身就是魔搭创空间（app.py + requirements.txt + ms_deploy.json）。
