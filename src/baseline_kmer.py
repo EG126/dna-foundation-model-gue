@@ -51,6 +51,7 @@ import pandas as pd
 from scipy import sparse
 from sklearn.feature_extraction.text import CountVectorizer, TfidfTransformer
 from sklearn.linear_model import LogisticRegression
+from sklearn.multiclass import OneVsRestClassifier
 from sklearn.metrics import (
     accuracy_score,
     classification_report,
@@ -161,21 +162,29 @@ def build_features(
 
 
 def fit_model(X_train, y_train, C: float, max_iter: int, seed: int, n_classes: int):
-    """逻辑回归：class_weight='balanced' 抵消类别不平衡（splice 负类占 56%）。"""
-    solver = "liblinear" if n_classes == 2 else "lbfgs"  # 二分类用 liblinear 更快，多分类用 lbfgs
-    clf = LogisticRegression(
+    """逻辑回归：class_weight='balanced' 抵消类别不平衡（splice 负类占 56%）。
+
+    多类统一走 OneVsRest，与探针 `probe_eval.make_probe` 的归约方式一致。此前多类用
+    lbfgs（multinomial softmax），探针却是 OvR——两种归约不同，ΔAUC 里就混进了一个未
+    披露的变量。splice_site 换成 OvR 后基线 test AUC 0.724156 → 0.730833，Δ 随之变小。
+    """
+    base = LogisticRegression(
         C=C,
         class_weight="balanced",
         random_state=seed,
-        solver=solver,
+        solver="liblinear",
         max_iter=max_iter,
         tol=1e-4,
     )
+    clf = base if n_classes == 2 else OneVsRestClassifier(base, n_jobs=1)
     t0 = time.time()
     clf.fit(X_train, y_train)
-    converged = int(np.max(np.abs(clf.n_iter_))) < max_iter
+    # OvR 包装器本身没有 n_iter_，要看每个子估计器（每个子估计器各一个迭代数）
+    n_iter = (np.asarray(clf.n_iter_) if hasattr(clf, "n_iter_")
+              else np.concatenate([np.asarray(e.n_iter_).ravel() for e in clf.estimators_]))
+    converged = int(np.max(np.abs(n_iter))) < max_iter
     print(
-        f"    训练完成：{clf.n_iter_[0] if hasattr(clf.n_iter_, '__len__') else clf.n_iter_} 次迭代"
+        f"    训练完成：{int(np.max(n_iter))} 次迭代（取各子分类器最大）"
         f"（{'已收敛' if converged else '未完全收敛，可调大 --max-iter'}），"
         f"耗时 {time.time() - t0:.1f}s"
     )
@@ -213,7 +222,9 @@ def compute_metrics(y_true, proba: np.ndarray, classes: np.ndarray, task: str) -
 def top_kmers(clf, feature_names: np.ndarray, n: int = 20) -> str:
     """输出高权重 k-mer：二分类给正/负两个方向，多分类按类别分别给正向 Top-n。"""
     lines: list[str] = []
-    coef = clf.coef_
+    # OvR 包装器自身没有 coef_，每个子分类器各有一行（一类一行的 OvR 权重）
+    coef = (clf.coef_ if hasattr(clf, "coef_")
+            else np.vstack([e.coef_ for e in clf.estimators_]))
     if coef.shape[0] == 1:  # 二分类只有一行系数
         w = coef[0]
         order_pos = np.argsort(w)[::-1][:n]

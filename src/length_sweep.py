@@ -65,6 +65,7 @@ from src.probe_eval import (                                                    
 )
 from sklearn.feature_extraction.text import CountVectorizer, TfidfTransformer        # noqa: E402
 from sklearn.linear_model import LogisticRegression                                  # noqa: E402
+from sklearn.multiclass import OneVsRestClassifier                                   # noqa: E402
 from sklearn.model_selection import train_test_split                                 # noqa: E402
 
 DATA_DIR = ROOT / "data" / "processed"
@@ -302,9 +303,10 @@ def _fit_kmer_full(seq_tr, y_tr, seq_dev, seq_te, k: int):
     tfidf = TfidfTransformer(sublinear_tf=True).fit(Xtr)
     Xtr, Xdev, Xte = tfidf.transform(Xtr), tfidf.transform(Xdev), tfidf.transform(Xte)
     n_classes = len(np.unique(y_tr))
-    clf = LogisticRegression(C=C_REG, class_weight="balanced", random_state=SEED,
-                             max_iter=MAX_ITER,
-                             solver="liblinear" if n_classes == 2 else "lbfgs")
+    base = LogisticRegression(C=C_REG, class_weight="balanced", random_state=SEED,
+                              max_iter=MAX_ITER, solver="liblinear")
+    # 多类走 OvR，与探针一致（见 src/probe_eval.py::kmer_pipeline 的说明）
+    clf = base if n_classes == 2 else OneVsRestClassifier(base, n_jobs=1)
     clf.fit(Xtr, y_tr)
     return clf.predict_proba(Xdev), clf.predict_proba(Xte), clf.classes_
 

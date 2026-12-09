@@ -3,22 +3,23 @@
   "args": {
     "data_dir": "C:\\Users\\EG\\WorkBuddy\\spaces\\2026_12_04_15-51-05\\data\\processed",
     "tasks": [
-      "promoter"
+      "promoter",
+      "splice_site"
     ],
     "ks": [
       6
     ],
-    "out": "C:\\Users\\EG\\WorkBuddy\\spaces\\2026_12_04_15-51-05\\.tmp_check\\b.csv",
-    "report_dir": "C:\\Users\\EG\\WorkBuddy\\spaces\\2026_12_04_15-51-05\\.tmp_check\\rep",
+    "out": "C:\\Users\\EG\\WorkBuddy\\spaces\\2026_12_04_15-51-05\\results\\ablation\\binary_metrics.csv",
+    "report_dir": "C:\\Users\\EG\\WorkBuddy\\spaces\\2026_12_04_15-51-05\\results\\ablation\\binary_reports",
     "C": 1.0,
     "max_iter": 2000,
     "min_df": 2,
     "max_features": null,
     "top_n": 20,
     "seed": 42,
-    "binary": false,
+    "binary": true,
     "drop_train_overlap": false
   },
-  "n_rows": 1,
-  "elapsed_sec": 8.1
+  "n_rows": 2,
+  "elapsed_sec": 17.3
 }

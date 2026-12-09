@@ -3,7 +3,7 @@ promoter,3,kmer_tfidf+logreg,0.940268,0.870776,0.743149,0.871453
 promoter,4,kmer_tfidf+logreg,0.944012,0.877228,0.753383,0.876689
 promoter,5,kmer_tfidf+logreg,0.943319,0.875585,0.748643,0.874324
 promoter,6,kmer_tfidf+logreg,0.944862,0.878793,0.755730,0.877872
-splice_site,3,kmer_tfidf+logreg,0.645039,0.429640,0.179368,0.484217
-splice_site,4,kmer_tfidf+logreg,0.675792,0.451944,0.210482,0.502192
-splice_site,5,kmer_tfidf+logreg,0.707399,0.478231,0.257652,0.532880
-splice_site,6,kmer_tfidf+logreg,0.724156,0.503595,0.300472,0.563130
+splice_site,3,kmer_tfidf+logreg,0.648176,0.435540,0.185553,0.494958
+splice_site,4,kmer_tfidf+logreg,0.677405,0.447094,0.202819,0.503946
+splice_site,5,kmer_tfidf+logreg,0.711982,0.482927,0.263593,0.542964
+splice_site,6,kmer_tfidf+logreg,0.730833,0.498569,0.294405,0.566199

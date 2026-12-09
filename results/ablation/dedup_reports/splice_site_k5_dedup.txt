@@ -3,26 +3,26 @@
 超参：C=1.0  max_iter=2000  min_df=2  class_weight=balanced  seed=42
 词表大小：1024（仅用 train 拟合，dev/test 只 transform）
 
-test 指标：AUC=0.704536  F1=0.472433  MCC=0.250251  ACC=0.528277
-dev  指标：AUC=0.696940  F1=0.475082  MCC=0.251346  ACC=0.527181
-AUC 口径：OvR 宏平均 AUC，逐类 [0.6810055648767628, 0.6729371039257466, 0.7596645075133568]
+test 指标：AUC=0.708760  F1=0.476705  MCC=0.255968  ACC=0.538580
+dev  指标：AUC=0.699438  F1=0.469810  MCC=0.242539  ACC=0.528277
+AUC 口径：OvR 宏平均 AUC，逐类 [0.687447930808021, 0.679365867450023, 0.759465992406357]
 F1 口径：macro-F1
 
 分类报告（test）：
               precision    recall  f1-score   support
 
-        受体位点     0.3217    0.4341    0.3695       956
-        供体位点     0.3350    0.3961    0.3630      1025
-       非剪接位点     0.7714    0.6157    0.6848      2581
+        受体位点     0.3280    0.4257    0.3705       956
+        供体位点     0.3411    0.3854    0.3619      1025
+       非剪接位点     0.7651    0.6412    0.6977      2581
 
-    accuracy                         0.5283      4562
-   macro avg     0.4760    0.4820    0.4724      4562
-weighted avg     0.5791    0.5283    0.5464      4562
+    accuracy                         0.5386      4562
+   macro avg     0.4781    0.4841    0.4767      4562
+weighted avg     0.5783    0.5386    0.5537      4562
 
 Top-20 高权重 k-mer：
   【类别 0 正向权重 Top-20】
-    GTAAG(+1.662), ACAGC(+1.512), AGGTA(+1.459), TAAGT(+1.401), TGAGT(+1.384), ACCTG(+1.381), CCCTG(+1.326), CCGCA(+1.320), GCCTG(+1.319), TGAAG(+1.268), TCTTC(+1.260), TCTCT(+1.227), CAGGT(+1.219), GAAGA(+1.198), TAATT(+1.195), CATCG(+1.151), CCAGC(+1.108), TTGAT(+1.104), GCTGA(+1.093), TGTTT(+1.090)
+    GTAAG(+3.862), AGGTA(+3.611), TAAGT(+2.673), TGAGT(+2.560), ACAGC(+2.488), GGTAA(+2.465), CAGGT(+2.442), GAAGA(+2.372), TGAAG(+2.154), TGTTT(+2.143), GGTGA(+2.127), TCTCT(+2.102), CCGCA(+2.086), GTATG(+2.040), CCCTG(+1.991), AGAAG(+1.927), TCTTC(+1.919), ACCTG(+1.905), TAATT(+1.848), CATCG(+1.833)
   【类别 1 正向权重 Top-20】
-    AGGTA(+3.773), GTAAG(+3.743), GGTAA(+2.625), GGTGA(+1.849), CAGGT(+1.649), AAGGT(+1.514), GTGAG(+1.513), GAAGA(+1.198), GGATC(+1.121), CGGGC(+1.117), TAAGT(+1.110), TCACT(+1.109), TGGGC(+1.087), TGAGT(+1.079), AGAAA(+1.019), TACGC(+1.016), GTTAC(+1.015), GTTTG(+1.010), GAGTA(+1.010), GTATG(+0.978)
+    GTAAG(+6.575), AGGTA(+6.561), GGTAA(+4.640), GGTGA(+3.333), CAGGT(+3.134), GTGAG(+2.806), AAGGT(+2.559), GAAGA(+2.371), TGAGT(+2.271), TAAGT(+2.169), TGTTT(+2.017), GTATG(+1.980), GGATC(+1.925), GAAAA(+1.841), TACGC(+1.787), AGTCG(+1.752), ATCAA(+1.667), GTTAC(+1.515), TGATG(+1.512), TGGGC(+1.501)
   【类别 2 正向权重 Top-20】
-    TTGAG(+1.576), AGGTC(+1.511), CTAAG(+1.259), AGGCA(+1.223), AGTAG(+1.219), TCCCA(+1.068), ACTAG(+1.067), GGTGT(+1.028), GTGCA(+0.991), CGCGA(+0.986), ACATA(+0.984), AGTTT(+0.943), ACAAA(+0.930), ATGAG(+0.928), TTCTG(+0.928), GGGAG(+0.924), GTAGT(+0.920), TTCGC(+0.888), TCTCA(+0.886), TCGGC(+0.884)
+    TTGAG(+2.275), AGGTC(+2.146), CTAAG(+1.908), AGGCA(+1.808), AGTAG(+1.732), TCCCA(+1.628), GTGCA(+1.528), ACTAG(+1.491), GGGAG(+1.478), GGTGT(+1.477), ACATA(+1.443), ACAAA(+1.442), CGCGA(+1.426), GTAGT(+1.414), TTCGC(+1.413), TAGTC(+1.362), AGTTT(+1.314), GGTTT(+1.310), TTCTG(+1.300), TCGGC(+1.292)

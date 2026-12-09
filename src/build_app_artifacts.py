@@ -31,6 +31,7 @@ import numpy as np
 import pandas as pd
 from sklearn.feature_extraction.text import CountVectorizer, TfidfTransformer
 from sklearn.linear_model import LogisticRegression
+from sklearn.multiclass import OneVsRestClassifier
 from sklearn.metrics import roc_auc_score
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -79,10 +80,13 @@ def build_one(task: str) -> dict:
     Xtr = tfidf.transform(Xtr)
     Xte = tfidf.transform(Xte)
 
-    clf = LogisticRegression(
+    base = LogisticRegression(
         C=C_REG, class_weight="balanced", random_state=SEED, max_iter=MAX_ITER, tol=1e-4,
-        solver="liblinear" if TASK_META[task]["n_classes"] == 2 else "lbfgs",
-    ).fit(Xtr, train["label"].to_numpy())
+        solver="liblinear",
+    )
+    # 多类走 OvR，与探针一致（见 src/probe_eval.py::kmer_pipeline 的说明）
+    clf = (base if TASK_META[task]["n_classes"] == 2
+           else OneVsRestClassifier(base, n_jobs=1)).fit(Xtr, train["label"].to_numpy())
 
     proba = clf.predict_proba(Xte)
     auc = auc_of(test["label"].to_numpy(), proba, clf.classes_, task)

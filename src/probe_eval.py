@@ -175,10 +175,13 @@ def kmer_pipeline(seq_tr, y_tr, seq_te, k: int):
     tfidf = TfidfTransformer(sublinear_tf=True).fit(Xtr)
     Xtr, Xte = tfidf.transform(Xtr), tfidf.transform(Xte)
     n_classes = len(np.unique(y_tr))
-    clf = LogisticRegression(
+    # 多类必须与 make_probe 一样走 OvR：此前基线用 lbfgs（multinomial softmax）、探针用 OvR，
+    # 两种归约不同，ΔAUC 里混着一个未披露变量。同归约后 splice 基线 AUC 0.724156 → 0.730833。
+    base = LogisticRegression(
         C=C_REG, class_weight="balanced", random_state=SEED, max_iter=MAX_ITER,
-        solver="liblinear" if n_classes == 2 else "lbfgs",
+        solver="liblinear",
     )
+    clf = base if n_classes == 2 else OneVsRestClassifier(base, n_jobs=1)
     clf.fit(Xtr, y_tr)
     return clf.predict_proba(Xte), clf.classes_
 
