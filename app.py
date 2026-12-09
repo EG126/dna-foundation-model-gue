@@ -1293,30 +1293,37 @@ EMPTY_ISM = """<div class="bench"><section class="readout">
 </section></div>"""
 
 
-# 同一份示例预览被两个 Tab 共用，所以「点哪个按钮」必须由调用方指定：
-# 判读 Tab 上唯一的按钮是「运行判读」，扫描 Tab 上唯一的按钮是「运行扫描」。
-# 这里曾经写死成「运行判读」，于是扫描页会指导用户去点一个那一页根本不存在的按钮。
-HINTS = {
-    "cls": "点 <b>运行判读</b> 看 k-mer 与 DNABERT-2 各自给出什么；判读结果会替换这一栏。",
-    "ism": "点 <b>运行扫描</b> 逐位替换设定区间内的碱基，看判读分怎么变；扫描结果会替换这一栏。",
+# 同一份示例预览被两个 Tab 共用，所以「抬头叫什么、点哪个按钮」都得由调用方指定：
+# 判读 Tab 抬头 READOUT、按钮「运行判读」；扫描 Tab 抬头 SCAN、按钮「运行扫描」。
+# 这两处都曾经写死成判读版，于是扫描页顶着 READOUT 抬头、还指导用户去点那一页不存在的按钮。
+PAGE_UI = {
+    "cls": {
+        "head": "READOUT",
+        "hint": "点 <b>运行判读</b> 看 k-mer 与 DNABERT-2 各自给出什么；判读结果会替换这一栏。",
+    },
+    "ism": {
+        "head": "SCAN",
+        "hint": "点 <b>运行扫描</b> 逐位替换设定区间内的碱基，看判读分怎么变；扫描结果会替换这一栏。",
+    },
 }
 
 
 def render_hint(name: str, seq: str, task: str, note: str, label: int, mode: str = "cls") -> str:
     """点示例后立即显示的序列预览：先看序列，再看它是哪一类。
 
-    `mode` 只决定提示里点哪个按钮（cls→运行判读 / ism→运行扫描）。两个 Tab 的按钮名不同，
-    写死一个就会有一页指错。
+    `mode` 决定抬头词与提示里的按钮名（cls→READOUT/运行判读，ism→SCAN/运行扫描）。
+    两个 Tab 这两处都不同，写死一个就会有一页对不上。「真值类别」两页都保留：
+    扫描页知道示例本身属于哪一类是有用的参照。
     """
     meta = TASK_META[task]
     return f"""<div class="bench"><section class="readout">
-  <div class="rh"><span class="t">READOUT ／ <b>{len(seq)} BP</b> ／ {meta["n_classes"]}-CLASS</span>
+  <div class="rh"><span class="t">{PAGE_UI[mode]["head"]} ／ <b>{len(seq)} BP</b> ／ {meta["n_classes"]}-CLASS</span>
     <span class="s idle">○ 尚未运行</span></div>
   <div class="kv">
     <div><dt>真值类别</dt><dd>{esc(meta["labels"][label])}</dd></div>
     <div><dt>序列来源</dt><dd class="txt">{esc(note)}</dd></div>
   </div>
-  <p class="hint">{HINTS[mode]}</p>
+  <p class="hint">{PAGE_UI[mode]["hint"]}</p>
 </section>
 <section class="trackpanel">
   <div class="ph"><span><b>03</b> ／ SEQUENCE 0–{len(seq)} NT</span><span>10 NT GROUPS</span></div>
