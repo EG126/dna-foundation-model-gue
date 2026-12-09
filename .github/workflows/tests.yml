@@ -27,10 +27,20 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           # 只装测试真正需要的东西：不装 requirements.txt 里的全量 pin，
-          # 否则会为跑 30 个单元测试拉一个多 GB 的环境。
+          # 否则会为跑 34 个单元测试拉一个多 GB 的环境。
           pip install numpy pandas scipy scikit-learn joblib pytest "gradio<6" "transformers>=4.40"
           # torch 单独走 CPU 源，避免 Linux 上默认拉 CUDA 版（约 2 GB）
           pip install --index-url https://download.pytorch.org/whl/cpu torch
+
+      - name: 部署依赖能解析（只解析，不下载）
+        # README 承诺"任何 Python ≥3.11 都能装"，但上面只装手挑的子集，这条承诺此前零自动验证；
+        # 依赖区间真出问题时，要等到创空间构建（约 8 分钟）才暴露。
+        # 不加 --ignore-installed：torch 已装，强制重解析会去 pytorch 索引枚举全部候选
+        # （本地实测 20 分钟未返回）；已装情形本机 3 秒完成。
+        # 用 pipefail 保证 pip 的退出码不被 tail 吞掉。
+        run: |
+          set -o pipefail
+          python -m pip install --dry-run -r requirements.txt 2>&1 | tail -20
 
       - name: 运行单元测试
         run: pytest tests/ -q

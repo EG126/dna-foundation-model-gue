@@ -36,6 +36,9 @@ deploy_site/
 dist/
 .wbapp_*.genie
 
+# 界面截图单张 190–500 KB，README 与代码都不引用它们，不入库（文档里的界面状态用文字描述）
+figures/app_ui_*.png
+
 # 部署产物**不单独打包**：仓库根目录本身就是魔搭创空间（app.py + requirements.txt + ms_deploy.json）。
 # 换句话说，凡是被这里忽略的运行时资产（models/dnabert2/、data/processed/、embeddings/），
 # 线上都不存在，只能运行时下载——不要指望它们在创空间里能读到。
