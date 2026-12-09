@@ -9,6 +9,7 @@
 ![repo](https://img.shields.io/badge/GitHub-EG126%2Fdna--foundation--model--gue-181717)
 
 仓库地址：<https://github.com/EG126/dna-foundation-model-gue>
+在线演示：<https://modelscope.cn/studios/egxixi/dna-foundation-model-gue> （魔搭创空间，免费 CPU 实例；首次点击要载入 DNABERT-2，约 15 s）
 
 ---
 
@@ -27,7 +28,7 @@ DNA 基础模型（DNABERT-2、Nucleotide Transformer、HyenaDNA 等）在预训
 - **统计检验**：5 种子配对 t 检验 + test 集 2000 次配对 bootstrap + McNemar 精确检验，p 值全部由运行产生。
 - **可解释性**：DNABERT-2 探针的逐位饱和突变扫描（ISM），输出 L×4 Δscore 矩阵与热图。
 - **集成对照**：探针 + k-mer 的概率平均，权重在 dev 上选；量化"表征互补性"与"模型选择"孰轻孰重。
-- **可自检**：30 个单元测试覆盖池化/指标/统计/输入校验中最容易静默出错的环节，GitHub Actions 在 3.11 与 3.13 上跑；
+- **可自检**：34 个单元测试覆盖池化/指标/统计/输入校验/界面文案中最容易静默出错的环节，GitHub Actions 在 3.11 与 3.13 上跑；
   `scripts/quickstart.py` 让全新 clone 在几秒内产出可核对数字。
 - **交互演示**：`app.py` 提供三个标签页（序列分类 / 突变扫描 / 关于），启动时不训练、不联网（权重已在本地时）。
 
@@ -117,7 +118,7 @@ python data/prepare_data.py            # parquet → 统一 csv，并做泄漏�
 python data/make_sample.py             # 重新生成 data/sample/ 并自检（AUC / 阳性率是否偏离）
 python src/leakage_ablation.py         # 量化 train/test 重复序列对指标的影响
 python scripts/quickstart.py           # 不下载数据的秒级自检
-pytest tests/ -q                        # 30 个单元测试（约 20 秒）
+pytest tests/ -q                        # 34 个单元测试（约 20 秒）
 python src/verify_embeddings.py        # 校验 114 个 .npy 的形状/NaN/标签对齐
 python src/build_app_artifacts.py      # 固化 k-mer 基线模型（app.py 依赖，已随仓库提供）
 ```
@@ -308,7 +309,7 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 ├── LICENSE                       # MIT
 ├── README.md
 ├── .github/workflows/tests.yml   # CI：3.11 / 3.13 × pytest + 示例数据自检
-├── tests/                        # 30 个单元测试（池化 / 指标 / 统计 / 输入校验）
+├── tests/                        # 34 个单元测试（池化 / 指标 / 统计 / 输入校验 / 界面文案）
 │   ├── conftest.py
 │   ├── test_pool_all.py
 │   ├── test_metrics.py
@@ -371,6 +372,9 @@ GUE 公开统计一致；标签语义经基序实测确认（label 1 中心为 G
 
 ## 部署（魔搭创空间 / ModelScope Studio）
 
+已部署实例：<https://modelscope.cn/studios/egxixi/dna-foundation-model-gue>
+（`egxixi` 名下，免费档 `platform/2v-cpu-16g-mem`；权重打进空间，首次点击不联网下载）
+
 **仓库根目录就是创空间仓库**，不另做部署副本：`app.py` 是入口、`requirements.txt` 由平台安装、
 `ms_deploy.json` 声明运行配置。魔搭的 Gradio 类型硬性要求入口在根目录，子目录不会被识别，
 所以这里不再保留第二份 `space/`（两份 `app.py` 只会漂）。
@@ -408,9 +412,9 @@ python scripts/make_studio_package.py --with-weights   # → dist/studio/，19 �
 
 **建议带 `--with-weights`**：把 `models/dnabert2/` 一起放进包里，`app.py` 见到
 `models/dnabert2/config.json` 就设 `HF_HUB_OFFLINE=1` 并直接读本地路径，首次点击**不再下载**
-468 MB，也不再依赖 hf-mirror 在容器内是否可达。代价是上传体积从 393 KB 涨到 447 MB（一次性）。
+468 MB，也不再依赖 hf-mirror 在容器内是否可达。代价是上传体积从 370 KB 涨到 447 MB（一次性）。
 
-不加这个开关则只打 10 个文件、393 KB，线上首次点击会下载权重，且**容器重启会重下**。
+不加这个开关则只打 10 个文件、370 KB，线上首次点击会下载权重，且**容器重启会重下**。
 
 脚本其余部分只取 `app.py` 运行时会打开的东西（`requirements.txt` / `ms_deploy.json` / `README.md` /
 `LICENSE` / `data/sample/examples.json` / `models/probes/` 里被 `TASK_META` 引用的 4 个探针），
