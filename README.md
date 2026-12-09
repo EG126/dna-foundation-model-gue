@@ -8,7 +8,6 @@
 ![device](https://img.shields.io/badge/device-CPU-lightgrey)
 ![repo](https://img.shields.io/badge/GitHub-EG126%2Fdna--foundation--model--gue-181717)
 
-仓库地址：<https://github.com/EG126/dna-foundation-model-gue>
 在线演示：<https://modelscope.cn/studios/egxixi/dna-foundation-model-gue> （魔搭创空间，免费 CPU 实例；首次点击要载入 DNABERT-2，约 15 s）
 
 ---
