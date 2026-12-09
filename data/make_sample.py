@@ -46,7 +46,7 @@ SPEC = {
     },
     "splice_site": {
         "per_class": 100,
-        "full_test": {"macro_f1": 0.5036},
+        "full_test": {"macro_f1": 0.4986},
         # 三分类 macro-F1 的抽样波动更大，且该任务本身偏难（负类占 56%）。
         "assert_macro_f1_min": 0.44,
     },

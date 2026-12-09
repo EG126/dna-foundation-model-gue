@@ -691,7 +691,7 @@ ABOUT_MD = """
 5. **ISM 的分辨率依赖概率未饱和**：概率接近 1 时 Δ 会被压缩，可改用 logit 打分。
 6. **剪接任务本身较难**：三分类 macro-F1 仅 0.55，负类占 56%，指标不宜与二分类直接比较。
 
-> 演示界面只加载已训练好的探针与 k-mer 模型，不会重新训练；首次预测会载入 DNABERT-2（约 440 MB）。
+> 演示界面只加载已训练好的探针与 k-mer 模型，不会重新训练；首次预测会载入 DNABERT-2（约 468 MB）。
 """
 
 CSS = """
@@ -1270,7 +1270,7 @@ META_ISM = """<div class="bench"><div class="pmeta">
 </div></div>"""
 
 FOOTER = """<div class="bench"><div class="pagefoot">
-  <span>NO RE-TRAINING · PROBES FROM models/probes ｜ 首次运行载入 DNABERT-2（约 440 MB）</span>
+  <span>NO RE-TRAINING · PROBES FROM models/probes ｜ 首次运行载入 DNABERT-2（约 468 MB）</span>
   <span>GUE promoter / splice_site · 结果表见 results/</span>
 </div></div>"""
 
