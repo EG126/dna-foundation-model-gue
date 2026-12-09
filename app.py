@@ -1293,8 +1293,21 @@ EMPTY_ISM = """<div class="bench"><section class="readout">
 </section></div>"""
 
 
-def render_hint(name: str, seq: str, task: str, note: str, label: int) -> str:
-    """点示例后立即显示的序列预览：先看序列，再看它是哪一类。"""
+# 同一份示例预览被两个 Tab 共用，所以「点哪个按钮」必须由调用方指定：
+# 判读 Tab 上唯一的按钮是「运行判读」，扫描 Tab 上唯一的按钮是「运行扫描」。
+# 这里曾经写死成「运行判读」，于是扫描页会指导用户去点一个那一页根本不存在的按钮。
+HINTS = {
+    "cls": "点 <b>运行判读</b> 看 k-mer 与 DNABERT-2 各自给出什么；判读结果会替换这一栏。",
+    "ism": "点 <b>运行扫描</b> 逐位替换设定区间内的碱基，看判读分怎么变；扫描结果会替换这一栏。",
+}
+
+
+def render_hint(name: str, seq: str, task: str, note: str, label: int, mode: str = "cls") -> str:
+    """点示例后立即显示的序列预览：先看序列，再看它是哪一类。
+
+    `mode` 只决定提示里点哪个按钮（cls→运行判读 / ism→运行扫描）。两个 Tab 的按钮名不同，
+    写死一个就会有一页指错。
+    """
     meta = TASK_META[task]
     return f"""<div class="bench"><section class="readout">
   <div class="rh"><span class="t">READOUT ／ <b>{len(seq)} BP</b> ／ {meta["n_classes"]}-CLASS</span>
@@ -1303,7 +1316,7 @@ def render_hint(name: str, seq: str, task: str, note: str, label: int) -> str:
     <div><dt>真值类别</dt><dd>{esc(meta["labels"][label])}</dd></div>
     <div><dt>序列来源</dt><dd class="txt">{esc(note)}</dd></div>
   </div>
-  <p class="hint">点 <b>运行判读</b> 看 k-mer 与 DNABERT-2 各自给出什么；判读结果会替换这一栏。</p>
+  <p class="hint">{HINTS[mode]}</p>
 </section>
 <section class="trackpanel">
   <div class="ph"><span><b>03</b> ／ SEQUENCE 0–{len(seq)} NT</span><span>10 NT GROUPS</span></div>
@@ -1380,7 +1393,7 @@ def build_demo() -> gr.Blocks:
                 ism_examples = [e for e in EXAMPLES if e["task"] == "splice_site"]
                 for b, e in zip(ex_ism_buttons, ism_examples):
                     b.click(lambda s=e["sequence"], t=e["task"], n=e["note"], lb=e["label"]:
-                            (s, t, render_hint(e["name"], s, t, n, lb)),
+                            (s, t, render_hint(e["name"], s, t, n, lb, mode="ism")),
                             outputs=[seq_ism, task_ism, out_ism_html])
 
                 btn_ism.click(ism_scan, inputs=[seq_ism, task_ism, start_in, end_in],
