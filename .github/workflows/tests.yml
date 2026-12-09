@@ -84,20 +84,23 @@ jobs:
         # transformers 4.50 起要求 tokenizers>=0.22。如果 transformers 只写 <5、tokenizers 却钉
         # <0.22，pip 不会报"无解"，而是从 4.57.6 逐个版本往下回溯，每个候选在真装时都是一个
         # 12 MB 轮子。2026-12-08 创空间构建就死在这条链上（第三个轮子读超时）。
+        #
+        # 只用标准库：这一步跑在 setup-python 之后、pip install 之前，环境里除了 pip 什么都没有。
+        # 之前用了 packaging.specifiers，CI 直接 ModuleNotFoundError（2026-12-09）。
         run: |
           python - <<'PY'
           import pathlib, re
-          from packaging.specifiers import SpecifierSet
 
           req = pathlib.Path("requirements.txt").read_text(encoding="utf-8")
 
           def upper(name):
+              """取 `name` 那行的上界，返回 (版本元组, 原始约束串)。"""
               m = re.search(rf"^{name}\s*([^#\n]*)", req, re.M)
               assert m, f"requirements.txt 里找不到 {name}"
-              spec = SpecifierSet(m.group(1).strip())
-              u = re.search(r"<\s*([0-9][0-9.]*)", str(spec))
-              assert u, f"{name} 没写上界，求解器会一路往下试：{spec}"
-              return tuple(int(x) for x in u.group(1).split(".")), spec
+              body = m.group(1).strip()
+              u = re.search(r"<\s*([0-9][0-9.]*)", body)
+              assert u, f"{name} 没写上界，求解器会一路往下试：{body!r}"
+              return tuple(int(x) for x in u.group(1).split(".")), body
 
           tf, tf_spec = upper("transformers")
           tk, tk_spec = upper("tokenizers")
